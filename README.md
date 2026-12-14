@@ -39,8 +39,31 @@ Refer to the [website](https://headplane.net) for detailed installation instruct
 ## Versioning
 
 Headplane uses [semantic versioning](https://semver.org/) for its releases (since v0.6.0).
-Pre-release builds are available under the `next` tag and get updated when a new release
-PR is opened and actively in testing.
+
+### Publish to a private registry
+
+Set these repository secrets under **Settings → Secrets and variables → Actions**.
+
+| Secret | Value |
+| --- | --- |
+| `DOCKER_REGISTRY_URL` | Registry host with optional port and namespace, e.g. `registry.example.com:5000/team`. Omit the URL scheme and trailing slash. |
+| `DOCKER_REGISTRY_USERNAME` | Registry account with push access to the `headplane` repository. |
+| `DOCKER_REGISTRY_TOKEN` | Access token for that account. |
+
+Push a new version tag on the commit to publish. For example, to release 0.8.4 from `main`, run
+
+```sh
+git push origin main
+git tag v0.8.4 main
+git push origin v0.8.4
+```
+
+Only the tag push starts [docker-publish](.github/workflows/docker-publish.yml).
+It builds the `linux/amd64` production image and publishes `headplane:0.8.4` and
+`headplane:latest` under the configured registry prefix. Every matching `v*` tag,
+including a pre-release, updates `latest`. Set `DOCKER_REGISTRY_URL` to the same
+prefix in the [Compose environment](docs/app/docker-compose.yaml) or pin a version
+in the Compose file.
 
 ## Contributing
 
