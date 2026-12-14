@@ -10,7 +10,12 @@ import { createDbClient } from "./db/client.server";
 import { disabled, enabled, type Feature } from "./feature";
 import { createHeadscale, type HeadscaleClient } from "./headscale/api";
 import { loadHeadscaleConfig } from "./headscale/config-loader";
-import { createLiveStore, nodesResource, usersResource } from "./headscale/live-store";
+import {
+  createLiveStore,
+  derpResource,
+  nodesResource,
+  usersResource,
+} from "./headscale/live-store";
 import { type AgentManager, createAgentManager } from "./hp-agent";
 import { createOidcService, type OidcService } from "./oidc/provider";
 import { createAuthService, type Principal } from "./web/auth";
@@ -78,7 +83,7 @@ export async function createAppContext(config: HeadplaneConfig) {
   });
 
   const oidc = buildOidc(config, headscaleApiKey);
-  const hsLive = createLiveStore([nodesResource, usersResource]);
+  const hsLive = createLiveStore([nodesResource, usersResource, derpResource]);
   const hs = await loadHeadscaleConfig(
     config.headscale.config_path,
     config.headscale.dns_records_path,

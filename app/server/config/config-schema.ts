@@ -236,6 +236,8 @@ const partialOidcConfig = type({
   strict_validation: type("unknown").narrow(deprecatedField()).optional(),
 });
 
+const agentUdpPort = type("0 <= number.integer <= 65535").optional();
+
 const agentConfig = type({
   enabled: "boolean",
   host_name: 'string = "headplane-agent"',
@@ -243,6 +245,7 @@ const agentConfig = type({
   executable_path: 'string = "/usr/libexec/headplane/agent"',
   work_dir: 'string = "/var/lib/headplane/agent"',
   tailscale_netns: "boolean = true",
+  udp_port: agentUdpPort,
   pre_authkey: type("unknown").narrow(deprecatedField()).optional(),
   cache_path: type("unknown").narrow(deprecatedField()).optional(),
 });
@@ -254,6 +257,7 @@ const partialAgentConfig = type({
   executable_path: "string?",
   work_dir: "string?",
   tailscale_netns: "boolean?",
+  udp_port: agentUdpPort,
   pre_authkey: type("unknown").narrow(deprecatedField()).optional(),
   cache_path: type("unknown").narrow(deprecatedField()).optional(),
 });

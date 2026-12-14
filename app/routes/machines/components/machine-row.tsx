@@ -1,4 +1,4 @@
-import { ArrowUp, Copy } from "lucide-react";
+import { Activity, ArrowUp, Copy } from "lucide-react";
 import { useMemo } from "react";
 
 import Link from "~/components/link";
@@ -14,6 +14,7 @@ import Tooltip from "~/components/tooltip";
 import type { NodeAccess } from "~/server/web/auth";
 import type { User } from "~/types";
 import { copyToClipboard } from "~/utils/copy";
+import { timing } from "~/utils/derp";
 import * as hinfo from "~/utils/host-info";
 import { useTranslation } from "~/utils/i18n";
 import { isNoExpiry, type PopulatedNode } from "~/utils/node-info";
@@ -21,10 +22,12 @@ import { formatTimeDelta } from "~/utils/time";
 import toast from "~/utils/toast";
 import { getUserDisplayName, isTaggedDevicesUser } from "~/utils/user";
 
+import type { useLatencyTest } from "./derp-panel";
 import MenuOptions from "./menu";
 
 interface Props {
   node: PopulatedNode;
+  test?: ReturnType<typeof useLatencyTest>;
   users: User[];
   isAgent?: boolean;
   latestVersion?: string;
@@ -38,6 +41,7 @@ interface Props {
 
 export default function MachineRow({
   node,
+  test,
   users,
   isAgent,
   latestVersion,
@@ -65,6 +69,27 @@ export default function MachineRow({
     return list;
   }, [magic, node.givenName, node.ipAddresses]);
 
+  const testing = test?.testedSource === node.id;
+  const result = testing ? test?.response : undefined;
+  const sample = result?.ok && result.data?.nodeId === node.id ? result.data : undefined;
+  function testLabel() {
+    if (testing && test?.busy) return t("Testing…", "测速中…");
+    if (result?.ok === false) {
+      return result.errors.form === "Agent busy"
+        ? t("Retry in 10s", "10 秒后重试")
+        : t("Test failed · Retry", "测速失败 · 重试");
+    }
+    if (!sample) return t("Test to Agent", "节点测速");
+    const path =
+      sample.path === "direct"
+        ? t("Direct", "直连")
+        : sample.path === "derp"
+          ? "DERP " + sample.regionId
+          : sample.path === "peer"
+            ? t("Peer relay", "节点中继")
+            : t("Unknown path", "路径未知");
+    return timing(Number(sample.ms)) + " · " + path;
+  }
   const isConnected = node.online && !node.expired;
   const [ipv4, ipv6] = [
     addresses.find((a) => a.label === "IPv4"),
@@ -170,6 +195,18 @@ export default function MachineRow({
           >
             {formatTimeDelta(new Date(node.lastSeen), locale)}
           </span>
+        )}
+        {test && (
+          <button
+            type="button"
+            disabled={test.busy}
+            onClick={() => test.run(node.id)}
+            title={t("Test this machine’s latency to the Agent", "测量此节点与 Agent 的往返延迟")}
+            className="focus-ring text-accent hover:bg-accent-subtle mt-1 flex min-h-7 items-center gap-1 rounded-md px-1.5 text-xs font-medium tabular-nums disabled:opacity-60"
+          >
+            <Activity className="size-3.5" aria-hidden />
+            <span aria-live="polite">{testLabel()}</span>
+          </button>
         )}
       </TableCell>
       <TableCell className="align-middle">

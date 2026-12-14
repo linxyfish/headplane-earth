@@ -41,6 +41,11 @@ export const nodesResource = defineResource("nodes", {
   fetch: (api) => api.nodes.list(),
 });
 
+export const derpResource = defineResource("derp", {
+  pollInterval: 15_000,
+  fetch: (api) => api.derpReports(),
+});
+
 export const usersResource = defineResource("users", {
   pollInterval: 15_000,
   fetch: (api) => api.users.list(),
@@ -111,7 +116,8 @@ export function createLiveStore(resources: ResourceDefinition<unknown>[]): LiveS
       throw error;
     }
 
-    setReachable(true);
+    // The optional latency endpoint handles its own failures and negative cache.
+    if (resource !== derpResource) setReachable(true);
     const json = JSON.stringify(data);
     const previousJson = serializedCache.get(resource.key);
 

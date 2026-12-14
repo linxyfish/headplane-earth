@@ -23,6 +23,7 @@ import { type Capabilities, capabilitiesFor } from "./capabilities";
 import { isDataWithApiError } from "./error-client";
 import { type ApiKeyApi, makeApiKeyApi } from "./resources/api-keys";
 import { type AuthApi, makeAuthApi } from "./resources/auth";
+import { createDerpReader, type DerpReports } from "./resources/derp-latency";
 import { makeNodeApi, type NodeApi } from "./resources/nodes";
 import { makePolicyApi, type PolicyApi } from "./resources/policy";
 import { makePreAuthKeyApi, type PreAuthKeyApi } from "./resources/pre-auth-keys";
@@ -45,6 +46,7 @@ export interface Headscale {
 
 export interface HeadscaleClient {
   nodes: NodeApi;
+  derpReports(): Promise<DerpReports>;
   users: UserApi;
   policy: PolicyApi;
   preAuthKeys: PreAuthKeyApi;
@@ -66,6 +68,7 @@ const DEFAULT_RETRY_INTERVAL_MS = 30_000;
 
 export async function createHeadscale(opts: CreateHeadscaleOptions): Promise<Headscale> {
   const transport = await createTransport({ url: opts.url, certPath: opts.certPath });
+  const readDerp = createDerpReader(transport);
   const retryIntervalMs = opts.retryIntervalMs ?? DEFAULT_RETRY_INTERVAL_MS;
 
   let version: ServerVersion = parseServerVersion("unreachable");
@@ -146,6 +149,7 @@ export async function createHeadscale(opts: CreateHeadscaleOptions): Promise<Hea
     health: () => transport.health(),
     client(apiKey) {
       return {
+        derpReports: () => readDerp(apiKey),
         nodes: makeNodeApi(transport, capabilities, apiKey),
         users: makeUserApi(transport, capabilities, apiKey),
         policy: makePolicyApi(transport, capabilities, apiKey),

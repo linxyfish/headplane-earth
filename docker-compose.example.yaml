@@ -38,12 +38,18 @@ services:
     container_name: headplane
     restart: unless-stopped
 
+    environment:
+      HEADPLANE_PASSWORD: "${PASSWORD}"
+      HEADPLANE_HEADSCALE__API_KEY: "${HEADSCALE_API_KEY}"
+
     depends_on:
       headscale:
         condition: service_healthy
 
     ports:
       - "127.0.0.1:3003:3000"
+      # Agent 直连，宿主机内网地址不同时请设置 AGENT_BIND_IP
+      - "${AGENT_BIND_IP:-10.0.4.8}:52232:52232/udp"
 
     volumes:
       # 允许 Headplane 修改 Headscale 配置

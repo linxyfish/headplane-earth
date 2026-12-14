@@ -25,7 +25,7 @@ import {
   headscaleLiveStoreContext,
   requestApiContext,
 } from "~/server/context";
-import { nodesResource, usersResource } from "~/server/headscale/live-store";
+import { derpResource, nodesResource, usersResource } from "~/server/headscale/live-store";
 import { latestTailscaleVersion } from "~/server/tailscale-release";
 import { Capabilities } from "~/server/web/roles";
 import cn from "~/utils/cn";
@@ -39,7 +39,7 @@ import {
 import { toastClientAction } from "~/utils/toast";
 
 import type { Route } from "./+types/overview";
-import DerpPanel from "./components/derp-panel";
+import DerpPanel, { useLatencyTest } from "./components/derp-panel";
 import { MachineFilters } from "./components/machine-filters";
 import MachineRow from "./components/machine-row";
 import NewMachine from "./dialogs/new";
@@ -60,9 +60,10 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   const writablePermission = auth.can(principal, Capabilities.write_machines);
 
   const { api } = await getRequestApi(request);
-  const [nodesSnap, usersSnap] = await Promise.all([
+  const [nodesSnap, usersSnap, { data: latency }] = await Promise.all([
     headscaleLiveStore.get(nodesResource, api),
     headscaleLiveStore.get(usersResource, api),
+    headscaleLiveStore.get(derpResource, api),
   ]);
   const nodes = nodesSnap.data;
   const users = usersSnap.data;
@@ -76,15 +77,19 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   ]);
   const stats = statsResult.status === "fulfilled" ? statsResult.value : undefined;
   const policy = policyResult.status === "fulfilled" ? policyResult.value.policy : undefined;
-  const populatedNodes = mapNodes(nodes, stats);
+  const reports = typeof latency === "string" ? undefined : latency;
+  const populatedNodes = mapNodes(nodes, stats, reports?.reports);
   const supportsNodeOwnerChange = !headscale.capabilities.nodeOwnerIsImmutable;
   const supportsDisablingKeyExpiry = headscale.capabilities.keyExpiryCanBeDisabled;
   const agentSync = agents?.lastSync();
 
   return {
+    reportRegions: reports?.regions,
+    reportsUnavailable: latency === "unavailable",
     agent: agentSync
       ? {
           derp: agents?.derp(),
+          embeddedDerpId: headscaleConfig.getEmbeddedDerpRegionId(),
           syncedAt: agentSync.syncedAt?.toISOString() ?? null,
           nodeCount: agentSync.nodeCount,
           nodeKey: agents?.agentNodeKey(),
@@ -129,6 +134,7 @@ const ROUTE_MATCH: Record<string, (n: PopulatedNode) => boolean> = {
 
 export default function Page({ loaderData }: Route.ComponentProps) {
   const { t } = useTranslation();
+  const test = useLatencyTest(loaderData.writable, loaderData.agent?.nodeKey);
   const [searchParams, setSearchParams] = useSearchParams();
   const [sortField, setSortField] = useState<SortField>("name");
   const [sortDirection, setSortDirection] = useState<SortDirection>("asc");
@@ -273,6 +279,9 @@ export default function Page({ loaderData }: Route.ComponentProps) {
         title={t("Machines", "设备")}
       />
       <DerpPanel
+        test={test}
+        reportRegions={loaderData.reportRegions}
+        reportsUnavailable={loaderData.reportsUnavailable}
         nodes={loaderData.populatedNodes}
         agent={loaderData.agent}
         writable={loaderData.writable}
@@ -376,6 +385,7 @@ export default function Page({ loaderData }: Route.ComponentProps) {
           ) : (
             filteredAndSortedNodes.map((node) => (
               <MachineRow
+                test={test.canTest(node) ? test : undefined}
                 existingTags={loaderData.existingTags}
                 policyTags={loaderData.policyTags}
                 isAgent={

@@ -1,6 +1,9 @@
 import { HostInfo, Machine } from "~/types";
 
+import type { DeviceReport } from "./derp";
+
 export interface PopulatedNode extends Machine {
+  derpReport?: DeviceReport;
   routes: string[];
   hostInfo?: HostInfo;
   expired: boolean;
@@ -20,6 +23,7 @@ export function isNoExpiry(expiry: string | null | undefined): boolean {
 export function mapNodes(
   nodes: Machine[],
   stats?: Record<string, HostInfo> | undefined,
+  reports?: Record<string, DeviceReport>,
 ): PopulatedNode[] {
   return nodes.map((node) => {
     const customRouting = {
@@ -39,6 +43,7 @@ export function mapNodes(
       ...node,
       routes: Array.from(new Set(node.availableRoutes)),
       hostInfo: stats?.[node.nodeKey],
+      derpReport: reports?.[node.nodeKey],
       customRouting,
       expired: isNoExpiry(node.expiry) ? false : new Date(node.expiry!).getTime() < Date.now(),
     };

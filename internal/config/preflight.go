@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"tailscale.com/tailcfg"
 )
 
 // Checks to make sure all required environment variables are set.
@@ -38,18 +40,16 @@ func hasExistingState(workDir string) bool {
 
 // Pings the Tailscale control server to make sure it's up and running
 func validateTSReady(config *Config) error {
-	testURL := config.TSControlURL
-	if strings.HasSuffix(testURL, "/") {
-		testURL = testURL[:len(testURL)-1]
-	}
-
-	testURL = fmt.Sprintf("%s/key?v=116", testURL)
+	// Headscale applies its minimum client version to /key as well as the handshake.
+	testURL := fmt.Sprintf("%s/key?v=%d", strings.TrimRight(config.TSControlURL, "/"), tailcfg.CurrentCapabilityVersion)
 	resp, err := http.Get(testURL)
 	if err != nil {
 		return fmt.Errorf("Failed to connect to TS control server: %s", err)
 	}
 
-	if resp.StatusCode != 200 {
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("Failed to connect to TS control server: %s", resp.Status)
 	}
 

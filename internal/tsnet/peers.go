@@ -3,12 +3,14 @@ package tsnet
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
 
 	"github.com/tale/headplane/internal/util"
 	"tailscale.com/ipn/ipnstate"
+	"tailscale.com/tailcfg"
 	"tailscale.com/types/key"
 )
 
@@ -126,4 +128,47 @@ func addressablePeers(stat *ipnstate.Status) map[key.NodePublic]*ipnstate.PeerSt
 	}
 
 	return peers
+}
+
+// PeerTiming reports one disco reply. Keep endpoint addresses inside the Agent.
+type PeerTiming struct {
+	Millis   float64 `json:"ms"`
+	Path     string  `json:"path"`
+	RegionID int     `json:"regionId,omitempty"`
+}
+
+func (s *TSAgent) MeasurePeer(ctx context.Context, nodeKey string) (*PeerTiming, error) {
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	var pub key.NodePublic
+	if err := pub.UnmarshalText([]byte(nodeKey)); err != nil {
+		return nil, err
+	}
+	status, err := s.Lc.Status(ctx)
+	if err != nil {
+		return nil, err
+	}
+	peer := status.Peer[pub]
+	if peer == nil || len(peer.TailscaleIPs) == 0 {
+		return nil, errors.New("peer unavailable")
+	}
+	reply, err := s.Lc.Ping(ctx, peer.TailscaleIPs[0], tailcfg.PingDisco)
+	if err != nil {
+		return nil, err
+	}
+	if reply == nil || reply.Err != "" || reply.LatencySeconds <= 0 {
+		return nil, errors.New("no peer response")
+	}
+	timing := &PeerTiming{Millis: reply.LatencySeconds * 1000}
+	switch {
+	case reply.PeerRelay != "":
+		timing.Path = "peer"
+	case reply.DERPRegionID > 0:
+		timing.Path, timing.RegionID = "derp", reply.DERPRegionID
+	case reply.Endpoint != "":
+		timing.Path = "direct"
+	default:
+		timing.Path = "unknown"
+	}
+	return timing, nil
 }

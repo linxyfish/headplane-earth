@@ -61,6 +61,15 @@ describe("Configuration environment variable handling", () => {
     expect(config?.integration?.agent?.enabled).toBe(true);
   });
 
+  test("an explicit zero overrides a fixed agent UDP port", async () => {
+    const path = await tempFile(
+      "config.yaml",
+      "server:\n  cookie_secret: thirtytwo-character-cookiesecret\nheadscale:\n  url: http://localhost:8080\nintegration:\n  agent:\n    enabled: true\n    udp_port: 52232\n",
+    );
+    process.env.HEADPLANE_INTEGRATION__AGENT__UDP_PORT = "0";
+    expect((await loadConfig(path)).integration?.agent?.udp_port).toBe(0);
+  });
+
   test("should not load env vars without the HEADPLANE_ prefix", async () => {
     process.env.HEADPLANE_HEADSCALE__URL = "http://localhost:8080";
     process.env.OTHER_PREFIX_OIDC__CLIENT_ID = "should-not-be-loaded";

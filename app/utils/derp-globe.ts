@@ -31,6 +31,7 @@ export function globeMarkers(
   project: ReturnType<typeof projection>,
   rows: RegionSample[],
   location?: ReturnType<typeof coordinates>,
+  agent?: { location?: ReturnType<typeof coordinates> },
 ) {
   // Reserve visible coordinates first. Separate nearby targets so each stays hoverable.
   const occupied: Point[] = [];
@@ -73,5 +74,8 @@ export function globeMarkers(
     }
     return { row, ...point };
   });
-  return { source, relays };
+  const loc = agent?.location;
+  const destination = loc && project(loc.lat, loc.lon);
+  const agentPoint = agent && place(destination ?? { x: 270, y: 185 }, !destination);
+  return { source, relays, agentPoint };
 }

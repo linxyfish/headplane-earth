@@ -400,6 +400,12 @@ in {
                         '';
                       };
 
+                      udp_port = mkOption {
+                        type = types.port;
+                        default = 52232;
+                        description = "UDP port for direct Tailscale connections. Set to 0 to choose a port automatically.";
+                      };
+
                       tailscale_netns = mkOption {
                         type = types.bool;
                         default = true;

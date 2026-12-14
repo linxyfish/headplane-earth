@@ -44,6 +44,30 @@ connected. If Headscale requires new machines to be approved, Headplane
 approves the agent with the API key, and the same page shows the approval link
 if that fails.
 
+## Direct connections
+
+The agent uses UDP port `52232` for Tailscale peer traffic by default. In Docker
+bridge mode, publish the same UDP port on the host and in the container.
+Keep the existing web port mapping. For example, on a host with the private
+address `10.0.4.8`, add this entry under `services.headplane.ports`.
+
+```yaml
+- "10.0.4.8:52232:52232/udp"
+```
+
+In the repository's Compose example, set `AGENT_BIND_IP` to the host's private
+address if it differs from `10.0.4.8`. If another process uses that port,
+set `integration.agent.udp_port` to a free port and update both numbers
+in the mapping. The environment override is
+`HEADPLANE_INTEGRATION__AGENT__UDP_PORT`. Set the port to `0` for automatic
+selection and remove the fixed mapping.
+
+When switching from a custom agent binary, remove its bind mount so the
+container runs the bundled agent. Keep the data volume and recreate Headplane.
+On another tailnet machine, run `tailscale ping headplane-agent`. A reply via
+an IP address and port indicates a direct path. NAT or firewall rules can
+still cause traffic to use a relay.
+
 ## Access rules
 
 The agent only sees machines that are its peers. Headscale makes two machines
@@ -52,8 +76,8 @@ direction, so under the default allow-all policy, the agent sees everything.
 Under a stricter policy, machines it can't see show no version or OS.
 
 To let it see every machine, add its tag and a rule that lets machines reach
-it. The agent doesn't listen on any port, so the rule opens nothing on either
-side:
+it. The agent exposes no application services on the tailnet. Its UDP port
+carries the underlying Tailscale traffic.
 
 ```json
 {
@@ -79,13 +103,14 @@ removed by hand.
 
 ## Options
 
-| Option            | Default                        | Description                                          |
-| ----------------- | ------------------------------ | ---------------------------------------------------- |
-| `host_name`       | `headplane-agent`              | The agent's machine name, and the name of its tag    |
-| `cache_ttl`       | `180000`                       | How often to refresh machine details, in ms          |
-| `work_dir`        | `/var/lib/headplane/agent`     | Where the agent keeps its state                      |
-| `executable_path` | `/usr/libexec/headplane/agent` | The agent binary                                     |
-| `tailscale_netns` | `true`                         | See [the container networking fix](#troubleshooting) |
+| Option            | Default                        | Description                                            |
+| ----------------- | ------------------------------ | ------------------------------------------------------ |
+| `host_name`       | `headplane-agent`              | The agent's machine name, and the name of its tag      |
+| `cache_ttl`       | `180000`                       | How often to refresh machine details, in ms            |
+| `work_dir`        | `/var/lib/headplane/agent`     | Where the agent keeps its state                        |
+| `executable_path` | `/usr/libexec/headplane/agent` | The agent binary                                       |
+| `udp_port`        | `52232`                        | UDP port for [direct connections](#direct-connections) |
+| `tailscale_netns` | `true`                         | See [the container networking fix](#troubleshooting)   |
 
 ## Troubleshooting
 

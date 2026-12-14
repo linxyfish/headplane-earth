@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/tale/headplane/internal/config"
@@ -15,6 +16,7 @@ import (
 )
 
 type output struct {
+	Peer  *tsnet.PeerTiming          `json:"peer,omitempty"`
 	DERP  *tsnet.DERPInfo            `json:"derp,omitempty"`
 	Self  string                     `json:"self"`
 	Hosts map[string]json.RawMessage `json:"hosts"`
@@ -68,6 +70,15 @@ func main() {
 
 	// Requests are serialized so each command produces exactly one response.
 	for scanner.Scan() {
+		if nodeKey, ok := strings.CutPrefix(scanner.Text(), "peer "); ok {
+			timing, err := agent.MeasurePeer(context.Background(), nodeKey)
+			if err != nil {
+				enc.Encode(errorOutput{Error: err.Error()})
+			} else {
+				enc.Encode(output{Self: agent.ID, Peer: timing})
+			}
+			continue
+		}
 		measure := scanner.Text() == "netcheck"
 		derp, err := agent.DERP(context.Background(), measure)
 		if measure {

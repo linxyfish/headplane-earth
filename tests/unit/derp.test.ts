@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 
+import { parseDerpReports } from "~/server/headscale/api/resources/derp-latency";
 import { coordinates, regionSamples } from "~/utils/derp";
 import { globeMarkers, projection } from "~/utils/derp-globe";
 
@@ -33,6 +34,34 @@ test("an agent test never fills missing results with a peer report", () => {
   expect(regionSamples([], peer)[0].home).toBe(true);
 });
 
+test("Headscale reports replace stale Agent samples and keep the current home separate from the fastest region", () => {
+  const nodeKey = "nodekey:" + "a".repeat(64);
+  const receivedAt = "2026-12-12T13:03:15.123456789Z";
+  const { reports } = parseDerpReports({
+    regions: [],
+    nodes: [{ nodeKey, homeDerp: 7, receivedAt, latency: { "7-v6": 0.05, "9-v4": 0.012 } }],
+  });
+  const host = { HomeDERP: 1, NetInfo: { DERPLatency: { "7-v4": 0.001, "1-v6": 0.01 } } };
+  expect(reports[nodeKey].receivedAt).toEqual(receivedAt);
+  expect(regionSamples([], host, undefined, reports[nodeKey])).toEqual([
+    { id: 9, home: false, ms: 12, v4: 12 },
+    { id: 7, home: true, ms: 50, v6: 50 },
+  ]);
+  expect(regionSamples([], host, undefined, { homeDerp: 7 })).toEqual([{ id: 7, home: true }]);
+  expect(regionSamples([], host, {}, reports[nodeKey])).toEqual([]);
+});
+
+test("malformed timestamps and invalid relay timings cannot enter the live report cache", () => {
+  const node = { nodeKey: "nodekey:" + "f".repeat(64), homeDerp: 0 };
+  for (const fields of [
+    { receivedAt: "yesterday" },
+    { latency: { "12-v4": -1 } },
+    { latency: { "12-v6": "0.2" } },
+  ]) {
+    expect(() => parseDerpReports({ regions: [], nodes: [{ ...node, ...fields }] })).toThrow();
+  }
+});
+
 test("missing or invalid coordinates are not placed on the equator", () => {
   expect(coordinates(0, 0)).toBeUndefined();
   expect(coordinates(92, 10)).toBeUndefined();
@@ -63,10 +92,12 @@ test("co-located and far-side relays stay accessible without moving a visible re
     { ...region, id: 3, longitude: 170 },
   ]);
   const project = projection(0, 0);
-  const { source, relays } = globeMarkers(project, rows, coordinates(10, 10));
+  const location = coordinates(10, 10);
+  const { source, relays, agentPoint } = globeMarkers(project, rows, location, { location });
   expect(relays[0]).toMatchObject({ ...project(10, 10), schematic: false });
   expect(relays[2]).toMatchObject({ schematic: true, row: { id: 3 } });
-  const points = [source, ...relays];
+  expect(agentPoint?.schematic).toBe(true);
+  const points = [source, ...relays, agentPoint!];
   for (const [i, point] of points.entries()) {
     for (const other of points.slice(i + 1)) {
       expect(Math.hypot(point.x - other.x, point.y - other.y)).toBeGreaterThanOrEqual(20);

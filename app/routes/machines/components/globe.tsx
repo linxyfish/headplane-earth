@@ -1,4 +1,5 @@
 import { Popover } from "@base-ui/react/popover";
+import { Star } from "lucide-react";
 import { useMemo, type ReactNode } from "react";
 
 import land from "~/assets/land.json";
@@ -36,11 +37,13 @@ function Marker({
   point,
   label,
   active,
+  home,
   children,
 }: {
   point: { x: number; y: number; schematic: boolean };
   label: string;
   active: boolean;
+  home?: boolean;
   children: ReactNode;
 }) {
   const { t } = useTranslation();
@@ -54,13 +57,20 @@ function Marker({
         className="group focus-ring absolute flex size-6 -translate-1/2 cursor-pointer items-center justify-center rounded-full hover:z-10 focus-visible:z-10"
         style={{ left: point.x / 4 + "%", top: point.y / 3 + "%" }}
       >
-        <span
-          className={
-            active
-              ? "border-surface size-4 rounded-full border-2 bg-current ring-4 ring-current/25 group-hover:ring-current/50"
-              : "border-surface size-3 rounded-full border-2 bg-current ring-1 ring-current/60 group-hover:ring-4"
-          }
-        />
+        {home ? (
+          <Star
+            aria-hidden
+            className="text-warn bg-warn-subtle size-5 rounded-full fill-current p-0.5 ring-2 ring-current"
+          />
+        ) : (
+          <span
+            className={
+              active
+                ? "border-surface size-4 rounded-full border-2 bg-current ring-4 ring-current/25 group-hover:ring-current/50"
+                : "border-surface size-3 rounded-full border-2 bg-current ring-1 ring-current/60 group-hover:ring-4"
+            }
+          />
+        )}
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Positioner side="top" sideOffset={4} collisionPadding={8} className="z-50">
@@ -82,11 +92,15 @@ function Marker({
 export default function Globe({
   rows,
   selected,
+  embedded,
+  agentTest,
   source,
   sourceName,
 }: {
   rows: RegionSample[];
   selected?: RegionSample;
+  embedded?: RegionSample;
+  agentTest?: { ms: number; location?: ReturnType<typeof coordinates> };
   source?: ReturnType<typeof coordinates>;
   sourceName: string;
 }) {
@@ -96,11 +110,28 @@ export default function Globe({
   const tilt = (target?.lat ?? 30) * 0.65;
   const project = useMemo(() => projection(center, tilt), [center, tilt]);
   const { dots, grid } = useMemo(() => drawEarth(project), [project]);
-  const { source: start, relays } = globeMarkers(project, rows, source);
-  const end = relays.find(({ row }) => row.id === selected?.id);
+  const { source: start, relays, agentPoint } = globeMarkers(project, rows, source, agentTest);
+  const highlight = agentPoint ?? relays.find(({ row }) => row === embedded);
+  const home = relays.find((point) => point.row.home);
+  const comparison = relays.find(
+    (point) => point.row === selected && point !== highlight && point !== home,
+  );
+  const paths = [
+    { end: comparison, ms: selected?.ms },
+    { end: highlight, ms: agentTest?.ms ?? embedded?.ms },
+    { end: home !== highlight ? home : undefined, ms: home?.row.ms },
+  ];
+  const showSource = rows.length > 0 || !!agentPoint;
   const relayLabel = t("Relay", "中转节点");
   const testLabel = t("Test source", "测速节点");
-  const name = (row: RegionSample) => row.region?.name || "DERP " + row.id;
+  const name = (row: RegionSample) => {
+    const region = row.region?.name || "DERP " + row.id;
+    return (
+      region +
+      (row === embedded ? t(" (embedded)", "（内置）") : "") +
+      (row.home ? t(" · Home DERP", " · 首选 DERP") : "")
+    );
+  };
   const latency = (row: RegionSample) =>
     row.ms !== undefined
       ? timing(row.ms)
@@ -140,22 +171,34 @@ export default function Globe({
             strokeLinecap="round"
             opacity=".52"
           />
-          {end && (
-            <path
-              d={`M${start.x} ${start.y} Q${(start.x + end.x) / 2} ${Math.max(0, Math.min(start.y, end.y) - 82)} ${end.x} ${end.y}`}
-              stroke="var(--hp-ok)"
-              strokeWidth="2"
-              fill="none"
-              strokeDasharray={
-                start.schematic || end.schematic || selected?.ms === undefined ? "5 4" : undefined
-              }
-            />
+          {paths.map(
+            ({ end, ms }) =>
+              end && (
+                <path
+                  key={end === highlight ? "highlight" : end === home ? "home" : "comparison"}
+                  d={`M${start.x} ${start.y} Q${(start.x + end.x) / 2} ${Math.max(0, Math.min(start.y, end.y) - 82)} ${end.x} ${end.y}`}
+                  stroke={
+                    end === highlight
+                      ? "var(--hp-probe)"
+                      : end === home
+                        ? "var(--hp-warn)"
+                        : "var(--hp-ok)"
+                  }
+                  strokeWidth={end === highlight ? 3 : 2}
+                  strokeLinecap="round"
+                  fill="none"
+                  strokeDasharray={
+                    start.schematic || end.schematic || ms === undefined ? "5 4" : undefined
+                  }
+                />
+              ),
           )}
         </svg>
-        {rows.length > 0 && (
+        {showSource && (
           <div className="text-(--hp-probe)">
             <Marker point={start} active label={testLabel + " · " + sourceName}>
               <p className="mb-2 font-semibold wrap-anywhere">{sourceName}</p>
+              {agentTest && <p className="mb-2">Agent · {timing(agentTest.ms)}</p>}
               <ul className="max-h-[min(40vh,16rem)] space-y-1.5 overflow-y-auto overscroll-contain tabular-nums">
                 {rows.map((row) => (
                   <li key={row.id} className="flex justify-between gap-3">
@@ -167,6 +210,14 @@ export default function Globe({
             </Marker>
           </div>
         )}
+        {agentPoint && agentTest && (
+          <div className="text-accent">
+            <Marker point={agentPoint} active label={"Agent · " + timing(agentTest.ms)}>
+              <p className="text-muted mb-1 text-xs wrap-anywhere">{sourceName} ↔ Agent</p>
+              <strong className="text-lg tabular-nums">{timing(agentTest.ms)}</strong>
+            </Marker>
+          </div>
+        )}
         <div className="text-ok">
           {relays.map((point) => {
             const { row } = point;
@@ -174,7 +225,8 @@ export default function Globe({
               <Marker
                 key={row.id}
                 point={point}
-                active={point === end}
+                home={row.home}
+                active={row === selected || point === highlight}
                 label={[relayLabel, name(row), latency(row)].join(" · ")}
               >
                 <p className="text-muted mb-1 text-xs wrap-anywhere">
@@ -188,8 +240,32 @@ export default function Globe({
           })}
         </div>
       </div>
-      {rows.length > 0 && (
+      {(embedded || agentTest) && (
+        <div
+          className="mb-2 flex flex-wrap items-center justify-center gap-2 px-2 text-sm"
+          aria-live="polite"
+        >
+          <span className="h-0.5 w-5 rounded-full bg-(--hp-probe)" />
+          <span>{agentTest ? "Agent" : t("Headscale DERP", "Headscale 内置 DERP")}</span>
+          <strong className="tabular-nums">
+            {agentTest ? timing(agentTest.ms) : latency(embedded!)}
+          </strong>
+        </div>
+      )}
+      {showSource && (
         <div className="text-muted flex flex-wrap items-center justify-center gap-x-4 gap-y-1 px-2 text-xs">
+          {home && (
+            <span className="text-fg flex items-center gap-1.5 font-medium">
+              <Star className="text-warn size-3.5 fill-current" aria-hidden />
+              {t("Home DERP", "首选 DERP")} · {home.row.region?.code.toUpperCase() || home.row.id}
+            </span>
+          )}
+          {agentTest && (
+            <span className="flex items-center gap-1.5">
+              <span className="bg-accent size-2.5 rounded-full" />
+              Agent
+            </span>
+          )}
           <span className="flex items-center gap-1.5">
             <span className="bg-ok size-2.5 rounded-full" />
             {relayLabel}
@@ -198,7 +274,7 @@ export default function Globe({
             <span className="size-2.5 rounded-full bg-(--hp-probe)" />
             {testLabel}
           </span>
-          {(start.schematic || relays.some((p) => p.schematic)) && (
+          {(start.schematic || agentPoint?.schematic || relays.some((p) => p.schematic)) && (
             <span>{t("Includes schematic positions", "含示意位置")}</span>
           )}
         </div>

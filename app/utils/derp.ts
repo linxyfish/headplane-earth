@@ -16,6 +16,12 @@ export interface DerpMap {
 export interface DerpSnapshot extends DerpMap {
   testedAt?: string;
 }
+export interface DeviceReport {
+  homeDerp: number;
+  latency?: Record<string, number>;
+  receivedAt?: string;
+}
+
 export interface RegionSample {
   id: number;
   region?: DerpRegion;
@@ -27,13 +33,20 @@ export interface RegionSample {
 
 // Tailscale reports fastest recent STUN timings in seconds, per address family.
 // HomeDERP describes relay selection, not the fastest measurement or a traffic trace.
-export function regionSamples(regions: DerpRegion[], host?: HostInfo, probe?: DerpMap["latency"]) {
+export function regionSamples(
+  regions: DerpRegion[],
+  host?: HostInfo,
+  probe?: DerpMap["latency"],
+  report?: DeviceReport,
+) {
   const samples = new Map<number, RegionSample>();
   const home = probe
     ? undefined
-    : host?.HomeDERP ||
-      host?.NetInfo?.PreferredDERP ||
-      (host?.RelayCode ? regions.find((r) => r.code === host.RelayCode)?.id : undefined);
+    : report
+      ? report.homeDerp
+      : host?.HomeDERP ||
+        host?.NetInfo?.PreferredDERP ||
+        (host?.RelayCode ? regions.find((r) => r.code === host.RelayCode)?.id : undefined);
   function sample(id: number) {
     const row: RegionSample = samples.get(id) ?? { id, home: id === home };
     samples.set(id, row);
@@ -41,7 +54,9 @@ export function regionSamples(regions: DerpRegion[], host?: HostInfo, probe?: De
   }
   for (const region of regions) sample(region.id).region = region;
   if (home && Number.isSafeInteger(home) && home > 0) sample(home);
-  for (const [key, seconds] of Object.entries(probe ?? host?.NetInfo?.DERPLatency ?? {})) {
+  // A fresh report replaces the entire sample set, including missing families.
+  const latency = report ? report.latency : host?.NetInfo?.DERPLatency;
+  for (const [key, seconds] of Object.entries(probe ?? latency ?? {})) {
     const match = /^([1-9]\d*)(?:-(v4|v6))?$/.exec(key);
     if (
       !match ||

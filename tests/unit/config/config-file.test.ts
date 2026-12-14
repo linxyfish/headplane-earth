@@ -62,6 +62,14 @@ describe("Configuration YAML file loading", () => {
     expect(config.oidc?.allow_weak_rsa_keys).toBe(false);
   });
 
+  test.each([-1, 65536, 1.5])("rejects an invalid agent UDP port %s", async (udp_port) => {
+    const path = await writeConfig({
+      ...base,
+      integration: { agent: { enabled: true, udp_port } },
+    });
+    await expect(loadConfig(path)).rejects.toThrow(/udp_port/);
+  });
+
   test("agent tailscale_netns defaults to true and can be disabled", async () => {
     const headscale = { ...base.headscale, api_key: "my-api-key" };
     const byDefault = await loadConfig(

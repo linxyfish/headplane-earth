@@ -1,7 +1,17 @@
+import { createSocket } from "node:dgram";
+import { once } from "node:events";
+
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { testedVersions } from "../../harness/versions";
 import { createHarness, waitForSync } from "./harness";
+
+async function bindUdpPort(port = 0) {
+  await using socket = createSocket("udp4");
+  socket.bind(port);
+  await once(socket, "listening");
+  return socket.address().port;
+}
 
 for (const version of testedVersions()) {
   // The agent needs tag-only keys, which arrived in 0.28.
@@ -43,16 +53,20 @@ for (const version of testedVersions()) {
       expect(agent.lastSync().syncedKeys).toContain(key);
     });
 
-    test("restart reuses the node without creating an auth key", async () => {
-      harness = await createHarness(version);
+    test("restart reuses the node and its configured UDP port without a new auth key", async () => {
+      const udpPort = await bindUdpPort();
+      harness = await createHarness(version, { udpPort });
 
       let agent = await harness.startAgent();
       await waitForSync(agent);
       const node = await harness.expectSettled(agent, 1);
+      await expect(bindUdpPort(udpPort)).rejects.toMatchObject({ code: "EADDRINUSE" });
       await harness.stopAgent();
+      await bindUdpPort(udpPort);
 
       agent = await harness.startAgent();
       await waitForSync(agent);
+      await expect(bindUdpPort(udpPort)).rejects.toMatchObject({ code: "EADDRINUSE" });
 
       const after = await harness.expectSettled(agent, 1);
       expect(after.id).toBe(node.id);

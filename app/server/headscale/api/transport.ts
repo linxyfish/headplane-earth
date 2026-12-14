@@ -24,6 +24,7 @@ export interface TransportRequest {
   /** API path without the `/api/` prefix (e.g. `v1/node`). */
   path: `v1/${string}`;
   apiKey: string;
+  signal?: AbortSignal;
   /** JSON request body for non-GET/DELETE requests. */
   body?: Record<string, unknown>;
   /** Query parameters for GET/DELETE requests. */
@@ -69,6 +70,7 @@ export async function createTransport(opts: TransportOptions): Promise<Transport
     try {
       return await request(new URL(url, baseUrl), {
         dispatcher: agent,
+        signal: options.signal,
         headers: {
           ...options.headers,
           Accept: "application/json",
@@ -84,10 +86,11 @@ export async function createTransport(opts: TransportOptions): Promise<Transport
   }
 
   return {
-    async request<T>({ method, path, apiKey, body, query }: TransportRequest): Promise<T> {
+    async request<T>({ method, path, apiKey, body, query, signal }: TransportRequest): Promise<T> {
       let url = `/api/${path}`;
       const options: Partial<Dispatcher.RequestOptions> & { method: string } = {
         method,
+        signal,
         headers: { Authorization: `Bearer ${apiKey}` },
       };
 

@@ -54,6 +54,35 @@ a Headscale API key. This login has no individual identity and cannot use
    signed, HTTP-only opaque session cookie; the password and Headscale API key
    stay on the server.
 
+## Docker Compose
+
+Use the supplied Compose example with a Headplane image that supports password
+sign-in. Put the following settings in the deployment project's private `.env`
+file alongside the registry prefix. Replace both placeholders. Omit the API key
+line if the mounted configuration already sets `headscale.api_key` or
+`headscale.api_key_path`.
+
+```dotenv
+PASSWORD='replace-with-a-strong-password'
+HEADPLANE_HEADSCALE__API_KEY='replace-with-the-server-key'
+```
+
+Compose uses `.env` for interpolation. The example maps `PASSWORD` to
+`HEADPLANE_PASSWORD` inside Headplane. An exported shell variable named
+`PASSWORD` takes precedence over the file. Unset it before deployment if it
+belongs to another service. Leave password settings unset for API key sign-in.
+An explicitly empty password prevents startup.
+
+After updating the active Compose file or credentials, recreate Headplane
+from the deployment directory with Headscale already running.
+
+```sh
+docker compose up -d --no-deps --force-recreate headplane
+```
+
+A container restart keeps the previous environment. Open the login page in a
+new tab and check for the password field.
+
 ## Changing the password
 
 Update the password in the active file or service environment and restart

@@ -200,6 +200,14 @@ _Type:_ boolean
 
 _Default:_ `true`
 
+## settings.integration.agent.udp_port
+
+_Description:_ UDP port for direct Tailscale connections. Set to 0 to choose a port automatically.
+
+_Type:_ 16 bit unsigned integer; between 0 and 65535 (both inclusive)
+
+_Default:_ `52232`
+
 ## settings.integration.agent.work_dir
 
 _Description:_ Do not change this unless you are running a custom deployment.

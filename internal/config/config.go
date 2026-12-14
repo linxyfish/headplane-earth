@@ -1,6 +1,10 @@
 package config
 
-import "os"
+import (
+	"fmt"
+	"os"
+	"strconv"
+)
 
 // Config represents the configuration for the agent.
 type Config struct {
@@ -9,6 +13,7 @@ type Config struct {
 	TSControlURL string
 	TSAuthKey    string
 	TSNetNS      bool
+	UDPPort      uint16
 	WorkDir      string
 }
 
@@ -19,6 +24,7 @@ const (
 	TSControlURLEnv = "HEADPLANE_AGENT_TS_SERVER"
 	TSAuthKeyEnv    = "HEADPLANE_AGENT_TS_AUTHKEY"
 	TSNetNSEnv      = "HEADPLANE_AGENT_TS_NETNS"
+	UDPPortEnv      = "HEADPLANE_AGENT_UDP_PORT"
 	WorkDirEnv      = "HEADPLANE_AGENT_WORK_DIR"
 )
 
@@ -30,7 +36,16 @@ func Load() (*Config, error) {
 		TSControlURL: os.Getenv(TSControlURLEnv),
 		TSAuthKey:    os.Getenv(TSAuthKeyEnv),
 		TSNetNS:      os.Getenv(TSNetNSEnv) != "false",
+		UDPPort:      52232,
 		WorkDir:      os.Getenv(WorkDirEnv),
+	}
+
+	if raw := os.Getenv(UDPPortEnv); raw != "" {
+		port, err := strconv.ParseUint(raw, 10, 16)
+		if err != nil {
+			return nil, fmt.Errorf("%s must be an integer from 0 to 65535", UDPPortEnv)
+		}
+		c.UDPPort = uint16(port)
 	}
 
 	if os.Getenv(DebugEnv) == "true" {

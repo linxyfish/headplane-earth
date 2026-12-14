@@ -48,14 +48,26 @@ current=$(docker container inspect -f '{{.Config.Image}}' "$id")
 printf '项目 %s | 目录 %s | 容器 %s\n当前镜像 %s | Compose 镜像 %s\n' \
     "$project" "$workdir" "${id:0:12}" "$current" "$image"
 [[ -n $image && $image == "$current" ]] || fail '镜像引用不一致，请核对 DOCKER_REGISTRY_URL 和标签。定时任务不会切换仓库或版本标签。'
+show_restart_details() {
+    docker container inspect -f '重启次数 {{.RestartCount}} | 上次退出码 {{.State.ExitCode}} | OOMKilled={{.State.OOMKilled}}' "$id" >&2 || true
+    printf '查看启动日志：docker logs --tail 80 %s\n' "${id:0:12}" >&2
+}
+
 check_target() {
-    local actual state
+    local actual
     actual=$("${compose[@]}" ps -aq headplane)
     [[ $actual == "$id" ]] || fail 'Compose 未唯一匹配原容器，请核对项目或并发部署。'
-    state=$(docker container inspect -f '{{.State.Status}}' "$id")
-    [[ $state == running ]] || fail "原容器状态为 $state，不自动启动已停止的服务。"
+    target_state=$(docker container inspect -f '{{.State.Status}}' "$id")
+    case "$target_state" in
+        running|restarting) ;;
+        *) fail "原容器状态为 $target_state，跳过更新以保留当前状态。" ;;
+    esac
 }
 check_target
+if [[ $target_state == restarting ]]; then
+    echo 'Headplane 正在重启，允许检查新镜像。' >&2
+    show_restart_details
+fi
 old=$(docker container inspect -f '{{.Image}}' "$id")
 printf '运行镜像 ID %s\n' "$old"
 if [[ $# == 0 ]]; then
@@ -68,6 +80,10 @@ new=$(docker image inspect -f '{{.Id}}' "$image")
 [[ -n $new && -n $old ]] || fail '无法获取镜像 ID。'
 check_target
 if [[ $old == "$new" ]]; then
+    if [[ $target_state == restarting ]]; then
+        show_restart_details
+        fail '镜像 ID 未变化，Headplane 仍在重启。跳过重建，请排查启动日志。'
+    fi
     echo '镜像 ID 未变化，跳过重建。'
 else
     printf '新镜像 ID %s，正在更新 Headplane。\n' "$new"

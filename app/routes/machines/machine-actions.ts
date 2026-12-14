@@ -13,6 +13,7 @@ import { nodesResource } from "~/server/headscale/live-store";
 import { ActionError, createAction } from "~/server/web/actions";
 import { Capabilities } from "~/server/web/roles";
 import { invalid, list, ok } from "~/utils/form";
+import { isNoExpiry } from "~/utils/node-info";
 import { normalizeRegistrationKey } from "~/utils/register-key";
 
 import { machineName } from "./schemas";
@@ -54,6 +55,28 @@ export const machineAction = createAction({
     };
   },
   intents: {
+    peerLatency: {
+      capability: Capabilities.write_machines,
+      fields: { node_id: nodeId },
+      async handler({ node_id }, { agents, requireNode }) {
+        if (agents.state !== "enabled") throw new ActionError("Agent unavailable");
+        const node = await requireNode(node_id);
+        const expired = !isNoExpiry(node.expiry) && new Date(node.expiry!).getTime() < Date.now();
+        if (!node.online || expired || node.nodeKey === agents.value.agentNodeKey()) {
+          throw new ActionError("Machine unavailable");
+        }
+        const result = await agents.value.measurePeer(node.nodeKey);
+        if (result === "busy") throw new ActionError("Agent busy", 429);
+        if (result === "unavailable") throw new ActionError("Agent unavailable");
+        if (result === "failed") throw new ActionError("No peer response", 503);
+        return ok(undefined, {
+          nodeId: node.id,
+          ms: String(result.ms),
+          path: result.path,
+          regionId: String(result.regionId ?? ""),
+        });
+      },
+    },
     netcheck: {
       capability: Capabilities.write_machines,
       fields: {},

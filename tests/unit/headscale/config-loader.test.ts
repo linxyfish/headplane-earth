@@ -8,6 +8,8 @@ import { parse } from "yaml";
 import { ConfigError } from "~/server/config/error";
 import { loadHeadscaleConfig } from "~/server/headscale/config-loader";
 
+import { tempFile } from "../../support/temp";
+
 describe("Headscale config loader", () => {
   let dir: string;
 
@@ -18,6 +20,21 @@ describe("Headscale config loader", () => {
   afterEach(async () => {
     await rm(dir, { recursive: true, force: true });
   });
+
+  test.each([
+    ["enabled: true, region_id: 824", 824],
+    ['enabled: "true", region_id: "512"', 512],
+    ["enabled: false, region_id: 999", undefined],
+    ["enabled: true, region_id: -1", undefined],
+    ["enabled: true", undefined],
+  ])(
+    "identifies the embedded relay only with an enabled server and valid ID (%s)",
+    async (server, expected) => {
+      const path = await tempFile("config.yaml", `derp:\n  server: { ${server} }\n`);
+      const config = await loadHeadscaleConfig(path);
+      expect(config.getEmbeddedDerpRegionId()).toBe(expected);
+    },
+  );
 
   test("tolerates unknown Headscale keys while reading known defaults", async () => {
     const path = join(dir, "config.yaml");

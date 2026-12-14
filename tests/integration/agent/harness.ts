@@ -40,6 +40,7 @@ export function agentProcessCount() {
 
 export interface HarnessOptions {
   managerApiKey?: string;
+  udpPort?: number;
 }
 
 export interface AgentOverrides {
@@ -73,6 +74,7 @@ export async function createHarness(version: HeadscaleVersion, options: HarnessO
         executable_path: overrides.executablePath ?? workerBinary,
         work_dir: overrides.workDir ?? workDir,
         tailscale_netns: false,
+        udp_port: options.udpPort,
       },
       { url: proxy.url },
       managerApi,

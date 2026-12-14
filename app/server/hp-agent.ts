@@ -16,6 +16,13 @@ import { hostInfo } from "./db/schema";
 import type { HeadscaleClient } from "./headscale/api";
 import { headscaleErrorMessage } from "./headscale/api/error-client";
 
+type ProbeError = "busy" | "unavailable" | "failed";
+interface PeerTiming {
+  ms: number;
+  path: "direct" | "derp" | "peer" | "unknown";
+  regionId?: number;
+}
+
 export interface AgentManager {
   lookup(nodeKeys: string[]): Promise<Record<string, HostInfo>>;
   lastSync(): {
@@ -31,12 +38,14 @@ export interface AgentManager {
   lastUpdated(nodeKeys: string[]): Promise<Record<string, Date>>;
   agentNodeKey(): string | undefined;
   derp(): DerpSnapshot | undefined;
-  measureDerp(): Promise<"ok" | "busy" | "unavailable" | "failed">;
+  measureDerp(): Promise<"ok" | ProbeError>;
+  measurePeer(nodeKey: string): Promise<PeerTiming | ProbeError>;
   triggerSync(): Promise<void>;
   dispose(): Promise<void>;
 }
 
 interface AgentOutput {
+  peer?: PeerTiming;
   derp?: DerpMap;
   self: string;
   hosts: Record<string, HostInfo>;
@@ -119,6 +128,7 @@ export async function createAgentManager(
   const executablePath = agentConfig.executable_path;
   const workDir = agentConfig.work_dir;
   const tailscaleNetNS = agentConfig.tailscale_netns;
+  const udpPort = agentConfig.udp_port;
 
   // Dev reloads create the next manager before disposing this one.
   const owners = (globalThis.__headplaneAgentWorkDirs ??= new Map());
@@ -170,6 +180,10 @@ export async function createAgentManager(
       HEADPLANE_AGENT_DEBUG: log.debugEnabled ? "true" : "false",
       HEADPLANE_AGENT_TS_NETNS: tailscaleNetNS ? "true" : "false",
     };
+
+    if (udpPort !== undefined) {
+      env.HEADPLANE_AGENT_UDP_PORT = String(udpPort);
+    }
 
     // The agent trusts the same extra CAs as Headplane, on top of the system's
     const caFiles = [process.env.NODE_EXTRA_CA_CERTS, headscale.tls_cert_path].filter(Boolean);
@@ -430,7 +444,26 @@ export async function createAgentManager(
   let derp: DerpSnapshot | undefined;
   let nextProbe = 0;
 
-  async function exchange(child: ChildProcess, command: "netcheck" | "sync") {
+  type Probe = "netcheck" | `peer ${string}`;
+
+  // All probes and syncs share a line-oriented request/response stream.
+  async function probe(command: Probe): Promise<AgentOutput | ProbeError> {
+    if (!proc || disposed || !state.selfKey) return "unavailable";
+    if (isSyncing || Date.now() < nextProbe) return "busy";
+    isSyncing = true;
+    nextProbe = Date.now() + 10_000;
+    try {
+      const output = JSON.parse(await exchange(proc, command)) as AgentOutput;
+      return output.self === state.selfKey ? output : "failed";
+    } catch (error) {
+      log.warn("agent", "Latency test failed: %s", String(error));
+      return "failed";
+    } finally {
+      releaseAgent();
+    }
+  }
+
+  async function exchange(child: ChildProcess, command: Probe | "sync") {
     let line: string;
     try {
       line = await withTimeout(
@@ -539,8 +572,11 @@ export async function createAgentManager(
         ),
       );
 
-      // Headscale doesn't remove ephemeral nodes when they disconnect.
-      for (const node of nodes.filter((n) => n.preAuthKey?.ephemeral && !n.online)) {
+      // A new Browser SSH node can appear offline between registration and its first map stream.
+      const pruneBefore = Date.now() - REGISTER_GRACE_MS;
+      for (const node of nodes.filter(
+        (n) => n.preAuthKey?.ephemeral && !n.online && Date.parse(n.createdAt) < pruneBefore,
+      )) {
         await withTimeout(
           apiClient.nodes.delete(node.id),
           "Headscale didn't delete a node in time",
@@ -635,22 +671,21 @@ export async function createAgentManager(
 
     derp: () => derp,
     async measureDerp() {
-      if (!proc || disposed || !state.selfKey || !derp?.regions.length) return "unavailable";
-      if (isSyncing || Date.now() < nextProbe) return "busy";
-      // Sync and netcheck share one line-oriented request/response stream.
-      isSyncing = true;
-      nextProbe = Date.now() + 10_000;
-      try {
-        const output = JSON.parse(await exchange(proc, "netcheck")) as AgentOutput;
-        if (!output.derp?.latency || output.self !== state.selfKey) return "failed";
-        derp = { ...output.derp, testedAt: new Date().toISOString() };
-        return "ok";
-      } catch (error) {
-        log.warn("agent", "DERP test failed: %s", String(error));
-        return "failed";
-      } finally {
-        releaseAgent();
-      }
+      if (!derp?.regions.length) return "unavailable";
+      const output = await probe("netcheck");
+      if (typeof output === "string") return output;
+      if (!output.derp?.latency) return "failed";
+      derp = { ...output.derp, testedAt: new Date().toISOString() };
+      return "ok";
+    },
+    async measurePeer(nodeKey) {
+      if (nodeKey === state.selfKey || !/^nodekey:[a-f0-9]{64}$/.test(nodeKey))
+        return "unavailable";
+      const output = await probe(`peer ${nodeKey}`);
+      if (typeof output === "string") return output;
+      const peer = output.peer;
+      if (!peer || !Number.isFinite(peer.ms) || peer.ms <= 0) return "failed";
+      return peer;
     },
     async triggerSync() {
       await sync();

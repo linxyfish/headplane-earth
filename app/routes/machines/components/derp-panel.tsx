@@ -1,50 +1,110 @@
-import { Activity, ArrowRight, Check } from "lucide-react";
+import { Activity, ArrowRight, Check, Star } from "lucide-react";
 import { useState } from "react";
 import { useFetcher } from "react-router";
 
 import Button from "~/components/button";
 import Link from "~/components/link";
-import { coordinates, regionSamples, timing, type DerpSnapshot } from "~/utils/derp";
+import {
+  coordinates,
+  regionSamples,
+  timing,
+  type DerpRegion,
+  type DerpSnapshot,
+} from "~/utils/derp";
 import type { ActionResult } from "~/utils/form";
 import { useTranslation } from "~/utils/i18n";
 import type { PopulatedNode } from "~/utils/node-info";
-import { formatTimeDelta } from "~/utils/time";
 
 import Globe from "./globe";
 
 interface Props {
   nodes: PopulatedNode[];
-  agent?: { derp?: DerpSnapshot; nodeKey?: string };
+  reportRegions?: DerpRegion[];
+  reportsUnavailable: boolean;
+  test: ReturnType<typeof useLatencyTest>;
+  agent?: { derp?: DerpSnapshot; embeddedDerpId?: number; nodeKey?: string };
   writable: boolean;
 }
 
-export default function DerpPanel({ nodes, agent, writable }: Props) {
-  const { t, locale } = useTranslation();
+export function useLatencyTest(writable: boolean, agentKey?: string) {
+  function canTest(node: PopulatedNode) {
+    return writable && !!agentKey && node.online && !node.expired && node.nodeKey !== agentKey;
+  }
   const fetcher = useFetcher<ActionResult>();
   const [source, setSource] = useState<string>();
+  const [testedSource, setTestedSource] = useState<string>();
   const [focus, setFocus] = useState<number>();
+  const busy = fetcher.state !== "idle";
+  const response = !busy && testedSource ? fetcher.data : undefined;
+  function changeSource(value: string) {
+    setTestedSource(undefined);
+    setSource(value);
+    setFocus(undefined);
+  }
+  function run(id: string) {
+    if (busy) return;
+    changeSource(id);
+    setTestedSource(id);
+    const form = new FormData();
+    form.set("intent", id === "probe" ? "netcheck" : "peerLatency");
+    if (id !== "probe") form.set("node_id", id);
+    void fetcher.submit(form, { method: "post", action: "/machines" });
+  }
+  return { source, testedSource, focus, setFocus, busy, response, changeSource, run, canTest };
+}
+
+export default function DerpPanel({
+  nodes,
+  agent,
+  writable,
+  test,
+  reportRegions,
+  reportsUnavailable,
+}: Props) {
+  const { t, locale } = useTranslation();
+  const { source, testedSource, focus, setFocus, busy, changeSource } = test;
   const map = agent?.derp;
   const first =
-    nodes.find((n) => n.online && n.hostInfo?.NetInfo?.DERPLatency) ??
+    nodes.find(
+      (n) => n.online && !n.expired && n.derpReport?.latency && n.nodeKey !== agent?.nodeKey,
+    ) ??
+    nodes.find((n) => n.online && (n.derpReport?.latency || n.hostInfo?.NetInfo?.DERPLatency)) ??
+    nodes.find((n) => n.derpReport?.homeDerp) ??
     nodes.find(
       (n) => n.hostInfo?.HomeDERP || n.hostInfo?.RelayCode || n.hostInfo?.NetInfo?.PreferredDERP,
     );
   const selectedSource =
     (source === "probe" || nodes.some((node) => node.id === source) ? source : undefined) ??
-    (map?.testedAt ? "probe" : (first?.id ?? "probe"));
+    (map?.testedAt && !reportRegions ? "probe" : first?.id) ??
+    (reportRegions ? nodes[0]?.id : undefined) ??
+    "probe";
   const probe = selectedSource === "probe";
   const device = nodes.find((n) => n.id === selectedSource);
   const info = device?.hostInfo;
-  const rows = regionSamples(map?.regions ?? [], info, probe ? (map?.latency ?? {}) : undefined);
-  const selected = rows.find((row) => row.id === focus) ?? rows.find((row) => row.home) ?? rows[0];
+  const regions = probe && agent ? map?.regions : (reportRegions ?? map?.regions);
+  const rows = regionSamples(
+    regions ?? [],
+    info,
+    probe ? (map?.latency ?? {}) : undefined,
+    device?.derpReport,
+  );
+  const home = rows.find((row) => row.home);
+  const displayRows = home ? [home, ...rows.filter((r) => r !== home)] : rows;
+  const embedded = rows.find((row) => row.id === agent?.embeddedDerpId);
+  const selected = rows.find((row) => row.id === focus) ?? home ?? embedded ?? rows[0];
   const measured = rows.filter((row) => row.ms !== undefined);
-  const location = probe
-    ? nodes.find((n) => n.nodeKey === agent?.nodeKey)?.hostInfo?.Location
-    : info?.Location;
-  const busy = fetcher.state !== "idle";
-  const error = !busy && fetcher.data?.ok === false ? fetcher.data.errors.form : undefined;
-  const timestamp = probe ? map?.testedAt : undefined;
-  const path = device?.online && !device.expired && info?.AgentPath;
+  const agentLocation = nodes.find((n) => n.nodeKey === agent?.nodeKey)?.hostInfo?.Location;
+  const location = probe ? agentLocation : info?.Location;
+  const response = testedSource === selectedSource ? test.response : undefined;
+  const error = response?.ok === false ? response.errors.form : undefined;
+  const peer =
+    device?.online && !device.expired && response?.ok && response.data?.nodeId === selectedSource
+      ? response.data
+      : undefined;
+  const relay = rows.find((row) => row.id === Number(peer?.regionId));
+  const canTestPeer = device && test.canTest(device);
+  const timestamp = probe ? map?.testedAt : device?.derpReport?.receivedAt;
+  const path = device?.online && !device.expired && (peer?.path ?? info?.AgentPath);
   const connection =
     path === "direct"
       ? t("Direct to Agent", "与 Agent 直连")
@@ -52,51 +112,61 @@ export default function DerpPanel({ nodes, agent, writable }: Props) {
         ? t("Peer relay to Agent", "与 Agent 通过对等节点中继")
         : path === "derp"
           ? t("DERP to Agent", "与 Agent 通过 DERP 中继")
-          : undefined;
+          : peer
+            ? t("Path unknown", "路径未知")
+            : undefined;
   const ready = Boolean(map?.regions.length);
   const sourceName = probe
     ? t("Agent test", "Agent 主动测速")
     : (device?.givenName ?? selectedSource);
-  const changeSource = (value: string) => {
-    setSource(value);
-    setFocus(undefined);
-  };
+
   return (
     <section
       className="border-line bg-surface mb-6 grid min-w-0 overflow-hidden rounded-lg border md:grid-cols-[38%_minmax(0,1fr)]"
-      aria-label={t("DERP latency", "DERP 延迟")}
+      aria-label={t("Network latency", "网络延迟")}
     >
       <Globe
         sourceName={sourceName}
         rows={rows}
         selected={selected}
+        embedded={embedded}
+        agentTest={
+          peer && {
+            ms: Number(peer.ms),
+            location: coordinates(agentLocation?.Latitude, agentLocation?.Longitude),
+          }
+        }
         source={coordinates(location?.Latitude, location?.Longitude)}
       />
       <div className="flex min-w-0 flex-col justify-center gap-3 p-4 lg:p-6">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-lg font-semibold">{t("DERP latency", "DERP 中继延迟")}</h2>
+          <h2 className="text-lg font-semibold">{t("Network latency", "网络延迟")}</h2>
           {ready && writable && (
-            <fetcher.Form method="post" action="/machines" onSubmit={() => changeSource("probe")}>
-              <Button
-                type="submit"
-                name="intent"
-                value="netcheck"
-                variant="primary"
-                pending={busy}
-                disabled={busy}
-              >
-                <Activity className="size-4" />
-                {busy ? t("Testing…", "测速中…") : t("Test from Agent", "从 Agent 测速")}
-              </Button>
-            </fetcher.Form>
+            <Button
+              type="button"
+              onClick={() => test.run("probe")}
+              variant="primary"
+              pending={busy && testedSource === "probe"}
+              disabled={busy}
+            >
+              <Activity className="size-4" />
+              {busy && testedSource === "probe"
+                ? t("Testing…", "测速中…")
+                : t("Test relays", "测中继延迟")}
+            </Button>
           )}
         </div>
-        {!agent ? (
+        {!agent && !reportRegions ? (
           <p className="text-muted text-sm">
-            {t(
-              "Enable the Headplane Agent to see machine reports and test relay latency.",
-              "启用 Headplane Agent 后，即可查看设备上报的延迟并对中继区域测速。",
-            )}{" "}
+            {reportsUnavailable
+              ? t(
+                  "Device reports are temporarily unavailable.",
+                  "暂时无法获取设备报告，请检查 Headscale 管理接口。",
+                )
+              : t(
+                  "This server has no DERP reports API. Enable the Agent for active tests.",
+                  "此服务器未提供 DERP 上报接口。启用 Agent 可进行主动测速。",
+                )}{" "}
             <Link styled to="/settings/agent">
               {t("Agent settings", "Agent 设置")}
             </Link>
@@ -104,43 +174,78 @@ export default function DerpPanel({ nodes, agent, writable }: Props) {
         ) : (
           <>
             <div className="flex flex-wrap items-center gap-2 text-sm">
-              <label htmlFor="derp-source" className="text-muted">
-                {t("Source", "数据来源")}
-              </label>
-              <select
-                id="derp-source"
-                className="border-line-strong bg-surface focus-ring max-w-full min-w-0 rounded-md border px-2 py-1.5"
-                value={selectedSource}
-                onChange={(e) => changeSource(e.target.value)}
-              >
-                <option value="probe">{t("Agent test", "Agent 主动测速")}</option>
-                {nodes.map((n) => (
-                  <option key={n.id} value={n.id}>
-                    {n.givenName} ·{" "}
-                    {n.online && !n.expired ? t("Reported", "设备上报") : t("Offline", "离线")}
-                  </option>
-                ))}
-              </select>
+              {!agent && nodes.length === 0 && (
+                <span className="text-muted">{t("No machines yet.", "暂无设备。")}</span>
+              )}
+              {(agent || nodes.length > 0) && (
+                <>
+                  <label htmlFor="derp-source" className="text-muted">
+                    {t("Source", "数据来源")}
+                  </label>
+                  <select
+                    id="derp-source"
+                    className="border-line-strong bg-surface focus-ring max-w-full min-w-0 rounded-md border px-2 py-1.5"
+                    disabled={busy}
+                    value={selectedSource}
+                    onChange={(e) => changeSource(e.target.value)}
+                  >
+                    {agent && <option value="probe">{t("Agent test", "Agent 主动测速")}</option>}
+                    {nodes.map((n) => (
+                      <option key={n.id} value={n.id}>
+                        {n.givenName} ·{" "}
+                        {!n.online || n.expired
+                          ? t("Offline", "离线")
+                          : n.derpReport?.latency || n.hostInfo?.NetInfo?.DERPLatency
+                            ? t("Reported", "设备上报")
+                            : t("No sample", "暂无样本")}
+                      </option>
+                    ))}
+                  </select>
+                </>
+              )}
+              {canTestPeer && (
+                <Button
+                  type="button"
+                  onClick={() => test.run(selectedSource)}
+                  disabled={busy}
+                  pending={busy && testedSource === selectedSource}
+                >
+                  <Activity className="size-4" />
+                  {busy && testedSource === selectedSource
+                    ? t("Testing…", "测速中…")
+                    : t("Test to Agent", "节点测速 · 到 Agent")}
+                </Button>
+              )}
               {timestamp && (
-                <span className="text-muted text-xs" suppressHydrationWarning>
-                  {t("Tested ", "测速于 ")}
-                  {formatTimeDelta(new Date(timestamp), locale)}
-                </span>
+                <time dateTime={timestamp} className="text-muted text-xs" suppressHydrationWarning>
+                  {probe ? t("Tested ", "测速于 ") : t("Received ", "报告接收于 ")}
+                  {new Date(timestamp).toLocaleString(locale)}
+                </time>
               )}
             </div>
-            {error && probe && (
+            {error && (
               <p role="alert" className="text-bad text-sm">
                 {error === "Agent busy"
                   ? t("Agent busy. Retry in 10 seconds.", "Agent 正忙，请在 10 秒后重试。")
                   : error === "Agent unavailable"
                     ? t("Agent unavailable. Check its status.", "Agent 不可用，请检查运行状态。")
-                    : t(
-                        "No response. Check relay connectivity.",
-                        "本次测速无响应，请检查中继连通性。",
-                      )}
+                    : !probe
+                      ? t(
+                          "No reply. Check the device and Agent connection.",
+                          "未收到回复，请检查设备与 Agent 的连接。",
+                        )
+                      : t(
+                          "No response. Check relay connectivity.",
+                          "本次测速无响应，请检查中继连通性。",
+                        )}
               </p>
             )}
-            {!ready && (
+            {reportsUnavailable && !probe && (
+              <p className="text-warn text-sm" role="status">
+                {t("Device reports are temporarily unavailable.", "暂时无法获取设备报告。")}
+              </p>
+            )}
+            {!ready && (!reportRegions || (probe && agent)) && (
               <p className="text-muted text-sm">
                 {t(
                   "No DERP map yet. Check the Agent version and sync status.",
@@ -148,16 +253,49 @@ export default function DerpPanel({ nodes, agent, writable }: Props) {
                 )}
               </p>
             )}
-            {connection && (
+            {probe && ready && !embedded && !peer && (
               <p className="text-muted text-xs">
-                {t("Last observed", "最近观测")} · {connection}
+                {t(
+                  "No matching embedded Headscale DERP region.",
+                  "未匹配到 Headscale 内置 DERP 区域。",
+                )}
               </p>
+            )}
+            {connection && (
+              <div
+                className={
+                  peer
+                    ? "bg-accent-subtle text-accent flex flex-wrap items-center gap-2 rounded-md px-3 py-2 text-sm"
+                    : "text-muted flex flex-wrap items-center gap-2 text-xs"
+                }
+                aria-live="polite"
+              >
+                {peer ? (
+                  <>
+                    <span className="max-w-48 truncate font-medium">{sourceName}</span>
+                    <Activity className="size-4" />
+                    <strong className="text-lg tabular-nums">{timing(Number(peer.ms))}</strong>
+                  </>
+                ) : (
+                  <span className="text-muted text-xs">{t("Last observed", "最近观测")}</span>
+                )}
+                <span>{connection}</span>
+                {peer?.regionId && (
+                  <span className="text-muted">
+                    {relay?.region?.name || "DERP " + peer.regionId}
+                  </span>
+                )}
+              </div>
             )}
             {selected && (
               <div className="flex flex-wrap items-center gap-2 text-sm" aria-live="polite">
                 <span className="max-w-48 truncate font-medium">{sourceName}</span>
                 <ArrowRight className="text-muted size-4" />
-                {selected.home && <span className="text-accent text-xs">{t("Home", "首选")}</span>}
+                {selected.home && (
+                  <span className="text-warn text-xs font-semibold">
+                    {t("Home DERP", "首选 DERP")}
+                  </span>
+                )}
                 <span className="min-w-0 truncate">
                   {selected.region?.name || "DERP " + selected.id}
                 </span>
@@ -176,25 +314,43 @@ export default function DerpPanel({ nodes, agent, writable }: Props) {
               </div>
             )}
             {rows.length > 0 && (
-              <div className="border-line max-h-36 overflow-y-auto border-y">
-                {rows.map((row, index) => (
+              <div key={selectedSource} className="border-line max-h-40 overflow-y-auto border-y">
+                {displayRows.map((row) => (
                   <button
                     type="button"
                     key={row.id}
                     onClick={() => setFocus(row.id)}
                     aria-pressed={row === selected}
-                    className="hover:bg-hover aria-pressed:bg-accent-subtle focus-ring flex min-h-11 w-full items-center gap-2 rounded-sm px-2 text-left text-sm tabular-nums"
+                    data-home={row.home}
+                    className="hover:bg-hover aria-pressed:bg-accent-subtle data-[home=true]:bg-warn-subtle data-[home=true]:border-warn focus-ring flex min-h-11 w-full items-center gap-2 rounded-sm border-l-2 border-transparent px-2 text-left text-sm tabular-nums"
                   >
-                    <span className="bg-ok size-2 shrink-0 rounded-full" />
-                    <span className="w-12 shrink-0 truncate font-mono text-xs uppercase">
+                    {row.home ? (
+                      <Star aria-hidden className="text-warn size-4 shrink-0 fill-current" />
+                    ) : (
+                      <span
+                        className={
+                          row === embedded && !peer
+                            ? "size-2 shrink-0 rounded-full bg-(--hp-probe)"
+                            : "bg-ok size-2 shrink-0 rounded-full"
+                        }
+                      />
+                    )}
+                    <span className="hidden w-12 shrink-0 truncate font-mono text-xs uppercase sm:inline">
                       {row.region?.code || "#" + row.id}
                     </span>
                     <span className="min-w-0 truncate">{row.region?.name || "DERP " + row.id}</span>
-                    {row.home && (
-                      <span className="text-accent shrink-0 text-xs">{t("Home", "首选")}</span>
+                    {row === embedded && !row.home && (
+                      <span className="text-muted shrink-0 text-xs">{t("Embedded", "内置")}</span>
                     )}
-                    {index === 0 && row.ms !== undefined && (
-                      <span className="text-ok shrink-0 text-xs">{t("Fastest", "最快")}</span>
+                    {row.home && (
+                      <span className="text-fg shrink-0 text-xs font-semibold">
+                        {t("Home", "首选")}
+                      </span>
+                    )}
+                    {row === measured[0] && (
+                      <span className="shrink-0 text-xs font-medium text-green-800 dark:text-green-300">
+                        {t("Fastest", "最快")}
+                      </span>
                     )}
                     <span className="ml-auto shrink-0">
                       {row.region?.noMeasure && !row.ms ? t("Excluded", "免测") : timing(row.ms)}

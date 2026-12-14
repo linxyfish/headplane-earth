@@ -65,6 +65,30 @@ including a pre-release, updates `latest`. Set `DOCKER_REGISTRY_URL` to the same
 prefix in the [Compose environment](docs/app/docker-compose.yaml) or pin a version
 in the Compose file.
 
+### Password sign-in with Compose
+
+Use the [Compose example](docker-compose.example.yaml) with a Headplane image
+that supports password sign-in. Set `PASSWORD` in the deployment project's private
+`.env` file. Provide a server key through `headscale.api_key`, `headscale.api_key_path`
+or `HEADPLANE_HEADSCALE__API_KEY`. Recreate only Headplane after changing the
+settings. See [password authentication](docs/features/password-auth.md#docker-compose).
+
+### Schedule Headplane updates with Compose
+
+Run [update-headplane.sh](docs/app/update-headplane.sh) on the deployment host
+with Bash, Python 3, `flock` and Docker Compose with `up --wait` support. Use the
+same account for `docker login` and the scheduled task. Keep the registry prefix in
+the project's Compose environment. Set `HEADPLANE_CONTAINER` to the container name
+if several projects have a `headplane` service.
+
+Run `bash update-headplane.sh` to verify the existing container, project and
+image reference locally. Schedule `bash /absolute/path/update-headplane.sh --apply`
+to pull the configured tag and recreate only Headplane when the image ID changes.
+A restarting container can receive a new image. If the image is unchanged and
+Headplane is still restarting, the task reports failure and prints the command
+to inspect its logs. Stopped and paused containers stay untouched. The task
+reports image or health check failures without rolling back automatically.
+
 ## Contributing
 
 Headplane is an open-source project and contributions are welcome! If you have

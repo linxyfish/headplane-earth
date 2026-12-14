@@ -303,6 +303,10 @@ for (const version of testedVersions()) {
         ]);
       });
 
+      test("stock Headscale reports the optional DERP endpoint as unsupported", async () => {
+        expect(await api.derpReports()).toBe("unsupported");
+      });
+
       test("a node joined with a tagged key is owned by its tags", async () => {
         const user = await api.users.create({ name: unique("tagger") });
         const { id } = await tailnet.node({

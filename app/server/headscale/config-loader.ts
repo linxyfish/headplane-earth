@@ -63,6 +63,18 @@ const goBooleanSchema = v.pipe(
   v.union([v.boolean(), v.picklist(["true", "false"])]),
   v.transform((value) => value === true || value === "true"),
 );
+const embeddedDerpSchema = v.object({
+  derp: v.object({
+    server: v.object({
+      enabled: goBooleanSchema,
+      region_id: v.pipe(
+        v.union([v.number(), v.pipe(v.string(), v.regex(/^\d+$/), v.transform(Number))]),
+        v.safeInteger(),
+        v.minValue(1),
+      ),
+    }),
+  }),
+});
 const dnsRecordsSchema = v.array(
   v.object({
     name: v.string(),
@@ -141,6 +153,7 @@ interface HeadscaleConfigState {
 interface HeadscaleConfig {
   readable: () => boolean;
   writable: () => boolean;
+  getEmbeddedDerpRegionId: () => number | undefined;
   getDNSConfig: () => DNSConfigView;
   getMagicDNSBaseDomain: () => string | undefined;
   getOIDCConfig: () => OIDCConfigView | undefined;
@@ -171,6 +184,11 @@ function createHeadscaleConfig(
   return {
     readable: () => readable(state),
     writable: () => writable(state),
+    getEmbeddedDerpRegionId: () => {
+      const result = v.safeParse(embeddedDerpSchema, state.config);
+      if (result.success && result.output.derp.server.enabled)
+        return result.output.derp.server.region_id;
+    },
     getDNSConfig: () => getDNSConfig(state),
     getMagicDNSBaseDomain: () => getMagicDNSBaseDomain(state),
     getOIDCConfig: () => getOIDCConfig(state),

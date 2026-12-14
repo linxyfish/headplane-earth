@@ -183,6 +183,10 @@ integration:
     # A user with this name must exist in Headscale.
     # host_name: "headplane-agent"
 
+    # UDP port for direct Tailscale connections. Publish the same UDP port
+    # on the Docker host. Set to 0 to choose a port automatically.
+    # udp_port: 52232
+
     # How often to sync node information (in milliseconds).
     # Default: 180000 (3 minutes)
     # cache_ttl: 180000

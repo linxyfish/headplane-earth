@@ -33,6 +33,7 @@ func NewAgent(cfg *config.Config) *TSAgent {
 
 	server := &tsnet.Server{
 		Dir:        dir,
+		Port:       cfg.UDPPort,
 		Hostname:   cfg.Hostname,
 		ControlURL: cfg.TSControlURL,
 		AuthKey:    cfg.TSAuthKey,
