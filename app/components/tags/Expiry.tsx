@@ -1,3 +1,4 @@
+import { useTranslation } from "~/utils/i18n";
 import { formatTimeUntil } from "~/utils/time";
 
 import Chip from "../chip";
@@ -15,6 +16,7 @@ const formatter = new Intl.DateTimeFormat("en-US", {
 });
 
 export function ExpiryTag({ variant, expiry }: ExpiryTagProps) {
+  const { t } = useTranslation();
   const date = expiry ? formatter.format(new Date(expiry)) : undefined;
 
   switch (variant) {
@@ -23,7 +25,7 @@ export function ExpiryTag({ variant, expiry }: ExpiryTagProps) {
         <Tooltip
           content={`This machine's key expired on ${date}. Re-authenticate with Tailscale on the machine to reconnect it.`}
         >
-          <Chip text="Expired" variant="bad" />
+          <Chip text={t("Expired", "已过期")} variant="bad" />
         </Tooltip>
       );
 
@@ -38,8 +40,13 @@ export function ExpiryTag({ variant, expiry }: ExpiryTagProps) {
 
     case "no-expiry":
       return (
-        <Tooltip content="This machine has key expiry disabled and never needs to re-authenticate.">
-          <Chip text="No expiry" />
+        <Tooltip
+          content={t(
+            "This machine has key expiry disabled and never needs to re-authenticate.",
+            "此设备已停用密钥过期功能，无需重新认证。",
+          )}
+        >
+          <Chip text={t("No expiry", "永不过期")} />
         </Tooltip>
       );
   }

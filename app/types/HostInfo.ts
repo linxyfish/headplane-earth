@@ -127,6 +127,10 @@ export interface HostInfo {
 
   /** Home DERP region ID */
   HomeDERP?: number;
+  /** Home relay from PeerStatus, also available when NetInfo is omitted. */
+  RelayCode?: string;
+  /** Only set for recent traffic as observed by the Agent. */
+  AgentPath?: "direct" | "peer" | "derp";
 
   /** Opaque hash of the most recent list of tailnet services (indicates config updates) */
   ServicesHash?: string;

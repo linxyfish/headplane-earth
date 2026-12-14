@@ -22,7 +22,9 @@
 
   --height-editor: calc(100vh - 20rem);
 
-  --font-sans: "Inter Variable", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans:
+    "Inter Variable", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei",
+    "Noto Sans CJK SC", sans-serif;
 
   --text-xs: 0.75rem;
   --text-xs--line-height: 1rem;

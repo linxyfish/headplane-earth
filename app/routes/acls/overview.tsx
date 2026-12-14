@@ -19,6 +19,7 @@ import {
   type Policy,
 } from "~/utils/acl-policy";
 import type { ActionResult } from "~/utils/form";
+import { useTranslation } from "~/utils/i18n";
 import { toastClientAction } from "~/utils/toast";
 
 import type { Route } from "./+types/overview";
@@ -42,6 +43,7 @@ export const clientAction = toastClientAction;
 export default function Page({
   loaderData: { access, writable, canEditGrants, policy, users, tagUsage },
 }: Route.ComponentProps) {
+  const { t } = useTranslation();
   const [codePolicy, setCodePolicy] = useState(policy);
   const [savedPolicy, setSavedPolicy] = useState(policy);
   if (savedPolicy !== policy) {
@@ -74,11 +76,13 @@ export default function Page({
         <div className="p-4">
           <Callout
             className="my-4 max-w-2xl"
-            title="Policy cannot be edited visually"
+            title={t("Policy cannot be edited visually", "暂时无法使用可视化编辑器")}
             variant="error"
           >
-            The policy could not be parsed ({parsed.error}). Fix it in the <Code>Edit file</Code>{" "}
-            tab and the visual editor will come back.
+            {t("The policy could not be parsed (", "无法解析策略（")}
+            {parsed.error}
+            {t("). Fix it in the", "）。请在")} <Code>{t("Edit file", "编辑文件")}</Code>{" "}
+            {t("tab and the visual editor will come back.", "中修正后再使用可视化编辑器。")}
           </Callout>
         </div>
       );
@@ -87,9 +91,15 @@ export default function Page({
     return (
       <div className="flex flex-col gap-4 p-4">
         {parsed.hasComments ? (
-          <Callout className="my-4 max-w-2xl" title="Comments will be removed" variant="warning">
-            This policy contains comments. Saving a change made in the visual editor rewrites the
-            policy and drops them.
+          <Callout
+            className="my-4 max-w-2xl"
+            title={t("Comments will be removed", "注释将被移除")}
+            variant="warning"
+          >
+            {t(
+              "This policy contains comments. Saving a change made in the visual editor rewrites the policy and drops them.",
+              "此策略包含注释，保存可视化编辑结果会重写策略并移除注释。",
+            )}
           </Callout>
         ) : null}
         {render(parsed.policy)}
@@ -102,68 +112,88 @@ export default function Page({
       <PageHeader
         description={
           <>
-            The ACL file is used to define the access control rules for your network. You can find
-            more information about the ACL file in the{" "}
+            {t(
+              "The ACL file is used to define the access control rules for your network. You can find more information about the ACL file in the",
+              "ACL 文件定义网络访问规则。详细信息请参阅",
+            )}{" "}
             <Link external styled to="https://tailscale.com/kb/1018/acls">
-              Tailscale ACL guide
+              {t("Tailscale ACL guide", "Tailscale ACL 指南")}
             </Link>{" "}
-            and the{" "}
+            {t("and the", "和")}{" "}
             <Link external styled to="https://headscale.net/stable/ref/acls/">
-              Headscale docs
+              {t("Headscale docs", "Headscale 文档")}
             </Link>
             .
           </>
         }
-        title="Access Control List (ACL)"
+        title={t("Access Control List (ACL)", "访问控制列表 (ACL)")}
       />
       {!access ? (
-        <Callout className="my-4 max-w-2xl" title="ACL Policy restricted" variant="warning">
-          You do not have the necessary permissions to edit the Access Control List policy. Please
-          contact your administrator to request access or to make changes to the ACL policy.
+        <Callout
+          className="my-4 max-w-2xl"
+          title={t("ACL Policy restricted", "ACL 策略受限")}
+          variant="warning"
+        >
+          {t(
+            "You do not have the necessary permissions to edit the Access Control List policy. Please contact your administrator to request access or to make changes to the ACL policy.",
+            "没有编辑 ACL 策略的权限。请联系管理员申请权限或修改策略。",
+          )}
         </Callout>
       ) : !writable ? (
-        <Callout className="my-4 max-w-2xl" title="Read-only ACL Policy" variant="error">
-          The ACL policy mode is most likely set to <Code>file</Code> in your Headscale
-          configuration. This means that the ACL file cannot be edited through the web interface. In
-          order to resolve this, you'll need to set <Code>policy.mode</Code> to{" "}
-          <Code>database</Code> in your Headscale configuration.
+        <Callout
+          className="my-4 max-w-2xl"
+          title={t("Read-only ACL Policy", "ACL 策略只读")}
+          variant="error"
+        >
+          {t("The ACL policy mode is most likely set to", "Headscale 的策略模式可能已设为")}{" "}
+          <Code>file</Code>{" "}
+          {t(
+            "in your Headscale configuration. This means that the ACL file cannot be edited through the web interface. In order to resolve this, you'll need to set",
+            "，无法在网页中编辑。请将",
+          )}{" "}
+          <Code>policy.mode</Code> {t("to", "改为")} <Code>database</Code>{" "}
+          {t("in your Headscale configuration.", "并保存 Headscale 配置。")}
         </Callout>
       ) : undefined}
       {fetcher.data?.ok === false && (
-        <Callout className="my-4 max-w-2xl" title="Couldn't save the policy" variant="error">
+        <Callout
+          className="my-4 max-w-2xl"
+          title={t("Couldn't save the policy", "无法保存策略")}
+          variant="error"
+        >
           {fetcher.data.errors.form ?? fetcher.data.errors.policy}
         </Callout>
       )}
-      <Tabs className="mb-4" label="ACL Editor" defaultValue="rules">
+      <Tabs className="mb-4" label={t("ACL Editor", "ACL 编辑器")} defaultValue="rules">
         <TabsList>
           <TabsTab value="rules">
             <div className="flex items-center gap-2">
               <Shield className="p-1" />
-              <span>Rules</span>
+              <span>{t("Rules", "规则")}</span>
             </div>
           </TabsTab>
           <TabsTab value="tags">
             <div className="flex items-center gap-2">
               <TagsIcon className="p-1" />
-              <span>Tags &amp; Groups</span>
+              <span>{t("Tags & Groups", "标签与用户组")}</span>
             </div>
           </TabsTab>
           <TabsTab value="edit">
             <div className="flex items-center gap-2">
               <Pencil className="p-1" />
-              <span>Edit file</span>
+              <span>{t("Edit file", "编辑文件")}</span>
             </div>
           </TabsTab>
           <TabsTab value="diff">
             <div className="flex items-center gap-2">
               <Eye className="p-1" />
-              <span>Preview changes</span>
+              <span>{t("Preview changes", "预览更改")}</span>
             </div>
           </TabsTab>
           <TabsTab value="preview">
             <div className="flex items-center gap-2">
               <FlaskConical className="p-1" />
-              <span>Preview rules</span>
+              <span>{t("Preview rules", "预览规则")}</span>
             </div>
           </TabsTab>
         </TabsList>
@@ -204,8 +234,10 @@ export default function Page({
           <div className="flex flex-col items-center py-8">
             <Construction />
             <p className="mt-4 w-1/2 text-center">
-              Previewing rules is not available yet. This feature is still in development and is
-              pretty complicated to implement. Hopefully I will be able to get to it soon.
+              {t(
+                "Previewing rules is not available yet. This feature is still in development and is pretty complicated to implement. Hopefully I will be able to get to it soon.",
+                "规则预览功能仍在开发中。",
+              )}
             </p>
           </div>
         </TabsPanel>
@@ -224,7 +256,7 @@ export default function Page({
         }}
         variant="primary"
       >
-        Save
+        {t("Save", "保存")}
       </Button>
       <Button
         disabled={disabled || fetcher.state !== "idle" || codePolicy === policy}
@@ -233,13 +265,14 @@ export default function Page({
           setCodePolicy(policy);
         }}
       >
-        Discard changes
+        {t("Discard changes", "放弃更改")}
       </Button>
     </div>
   );
 }
 
 export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
+  const { t } = useTranslation();
   if (
     isRouteErrorResponse(error) &&
     isApiError(error.data) &&
@@ -250,13 +283,16 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
       <ErrorState
         description={
           <>
-            Headscale is set to read its policy from a file, and that file doesn't exist. Create it
-            at the path in Headscale's config, or set <Code>policy.mode</Code> to{" "}
-            <Code>database</Code> so Headplane can manage the policy here.
+            {t(
+              "Headscale is set to read its policy from a file, and that file doesn't exist. Create it at the path in Headscale's config, or set",
+              "Headscale 配置的策略文件不存在。请在配置指定的位置创建文件，或设置",
+            )}{" "}
+            <Code>policy.mode</Code> {t("to", "改为")} <Code>database</Code>{" "}
+            {t("so Headplane can manage the policy here.", "以便在此管理策略。")}
           </>
         }
         icon={<FileX />}
-        title="The policy file is missing"
+        title={t("The policy file is missing", "找不到策略文件")}
       />
     );
   }

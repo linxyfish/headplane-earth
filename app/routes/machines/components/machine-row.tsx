@@ -15,6 +15,7 @@ import type { NodeAccess } from "~/server/web/auth";
 import type { User } from "~/types";
 import { copyToClipboard } from "~/utils/copy";
 import * as hinfo from "~/utils/host-info";
+import { useTranslation } from "~/utils/i18n";
 import { isNoExpiry, type PopulatedNode } from "~/utils/node-info";
 import { formatTimeDelta } from "~/utils/time";
 import toast from "~/utils/toast";
@@ -47,6 +48,7 @@ export default function MachineRow({
   supportsNodeOwnerChange,
   supportsDisablingKeyExpiry,
 }: Props) {
+  const { t, locale } = useTranslation();
   const uiTags = useMemo(() => uiTagsForNode(node, isAgent), [node, isAgent]);
 
   const addresses = useMemo(() => {
@@ -107,7 +109,11 @@ export default function MachineRow({
                 key={value}
                 onClick={async () => {
                   const isCopied = await copyToClipboard(value);
-                  toast(isCopied ? `Copied ${value}` : "Copy failed. Copy the address manually.");
+                  toast(
+                    isCopied
+                      ? t(`Copied ${value}`, `已复制 ${value}`)
+                      : t("Copy failed. Copy the address manually.", "复制失败，请手动复制地址。"),
+                  );
                 }}
               >
                 <div className="flex w-full items-center justify-between gap-x-6">
@@ -130,10 +136,15 @@ export default function MachineRow({
               <p className="flex items-center gap-x-1 font-mono">
                 {hinfo.getTSVersion(node.hostInfo)}
                 {latestVersion && hinfo.isUpdateAvailable(node.hostInfo, latestVersion) ? (
-                  <Tooltip content={`Tailscale ${latestVersion} is available.`}>
+                  <Tooltip
+                    content={t(
+                      `Tailscale ${latestVersion} is available.`,
+                      `Tailscale ${latestVersion} 可供更新。`,
+                    )}
+                  >
                     <span className="bg-warn-subtle text-warn inline-flex size-4 items-center justify-center rounded-full">
                       <ArrowUp
-                        aria-label="Update available"
+                        aria-label={t("Update available", "有可用更新")}
                         className="size-3"
                         strokeWidth={2.75}
                       />
@@ -144,20 +155,20 @@ export default function MachineRow({
               <p className="text-muted max-w-48 truncate">{hinfo.getOSInfo(node.hostInfo)}</p>
             </>
           ) : (
-            <p className="text-muted">Unknown</p>
+            <p className="text-muted">{t("Unknown", "未知")}</p>
           )}
         </TableCell>
       ) : undefined}
       <TableCell className="whitespace-nowrap">
         {isConnected ? (
-          <span className="text-ok">Connected</span>
+          <span className="text-ok">{t("Connected", "已连接")}</span>
         ) : (
           <span
             className="text-muted"
             suppressHydrationWarning
-            title={new Date(node.lastSeen).toLocaleString()}
+            title={new Date(node.lastSeen).toLocaleString(locale)}
           >
-            {formatTimeDelta(new Date(node.lastSeen))}
+            {formatTimeDelta(new Date(node.lastSeen), locale)}
           </span>
         )}
       </TableCell>

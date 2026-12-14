@@ -4,6 +4,7 @@ import type React from "react";
 import Button, { type ButtonProps } from "~/components/button";
 import Tooltip from "~/components/tooltip";
 import cn from "~/utils/cn";
+import { useTranslation } from "~/utils/i18n";
 
 interface Props {
   title: string;
@@ -38,6 +39,7 @@ export default function Section({ title, description, action, children }: Props)
 
 // Quiet until hovered, since it repeats on every row.
 export function RemoveButton({ className, children, ...props }: ButtonProps) {
+  const { t } = useTranslation();
   return (
     <Button
       {...props}
@@ -45,7 +47,7 @@ export function RemoveButton({ className, children, ...props }: ButtonProps) {
       size="sm"
       variant="ghost"
     >
-      {children ?? "Remove"}
+      {children ?? t("Remove", "移除")}
     </Button>
   );
 }

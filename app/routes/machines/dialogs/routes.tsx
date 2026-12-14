@@ -7,6 +7,7 @@ import Link from "~/components/link";
 import { Row, RowList } from "~/components/section";
 import Switch from "~/components/switch";
 import type { ActionResult } from "~/utils/form";
+import { useTranslation } from "~/utils/i18n";
 import type { PopulatedNode } from "~/utils/node-info";
 
 interface RoutesProps {
@@ -16,6 +17,7 @@ interface RoutesProps {
 }
 
 export default function Routes({ node, isOpen, setIsOpen }: RoutesProps) {
+  const { t } = useTranslation();
   const fetcher = useFetcher<ActionResult>();
   const subnets = [
     ...node.customRouting.subnetApprovedRoutes,
@@ -36,18 +38,23 @@ export default function Routes({ node, isOpen, setIsOpen }: RoutesProps) {
 
   return (
     <Dialog onOpenChange={setIsOpen} open={isOpen}>
-      <DialogTitle>Routes for {node.givenName}</DialogTitle>
+      <DialogTitle>
+        {t("Routes for", "路由设置")} {node.givenName}
+      </DialogTitle>
       <section className="flex flex-col gap-2">
-        <h3 className="font-medium">Subnet routes</h3>
+        <h3 className="font-medium">{t("Subnet routes", "子网路由")}</h3>
         <p className="text-muted">
-          Reach devices that can&apos;t run Tailscale through IP ranges this machine advertises.{" "}
+          {t(
+            "Reach devices that can't run Tailscale through IP ranges this machine advertises.",
+            "通过此设备发布的网段访问无法运行 Tailscale 的设备。",
+          )}{" "}
           <Link external styled to="https://tailscale.com/kb/1019/subnets">
-            Docs
+            {t("Docs", "文档")}
           </Link>
         </p>
         {subnets.length === 0 ? (
           <p className="text-muted py-2.5 text-sm">
-            This machine doesn&apos;t advertise any routes
+            {t("This machine doesn't advertise any routes", "此设备未发布任何路由")}
           </p>
         ) : (
           <RowList>
@@ -56,7 +63,7 @@ export default function Routes({ node, isOpen, setIsOpen }: RoutesProps) {
                 action={
                   <Switch
                     defaultChecked={node.approvedRoutes.includes(route)}
-                    label={`Approve ${route}`}
+                    label={t(`Approve ${route}`, `批准 ${route}`)}
                     onCheckedChange={(checked) => submit([route], checked)}
                   />
                 }
@@ -69,16 +76,19 @@ export default function Routes({ node, isOpen, setIsOpen }: RoutesProps) {
         )}
       </section>
       <section className="flex flex-col gap-2">
-        <h3 className="font-medium">Exit node</h3>
+        <h3 className="font-medium">{t("Exit node", "出口节点")}</h3>
         <p className="text-muted">
-          Let devices send their internet traffic through this machine.{" "}
+          {t(
+            "Let devices send their internet traffic through this machine.",
+            "允许其他设备通过此设备访问互联网。",
+          )}{" "}
           <Link external styled to="https://tailscale.com/kb/1103/exit-nodes">
-            Docs
+            {t("Docs", "文档")}
           </Link>
         </p>
         {node.customRouting.exitRoutes.length === 0 ? (
           <p className="text-muted py-2.5 text-sm">
-            This machine isn&apos;t advertised as an exit node
+            {t("This machine isn't advertised as an exit node", "此设备未发布为出口节点")}
           </p>
         ) : (
           <RowList>
@@ -86,21 +96,23 @@ export default function Routes({ node, isOpen, setIsOpen }: RoutesProps) {
               action={
                 <Switch
                   defaultChecked={node.customRouting.exitApproved}
-                  label="Use as exit node"
+                  label={t("Use as exit node", "用作出口节点")}
                   onCheckedChange={(checked) => submit(node.customRouting.exitRoutes, checked)}
                 />
               }
             >
-              Use as exit node
+              {t("Use as exit node", "用作出口节点")}
             </Row>
           </RowList>
         )}
       </section>
       {fetcher.data?.ok === false && (
-        <Callout variant="error">{fetcher.data.errors.form ?? "Couldn't update routes."}</Callout>
+        <Callout variant="error">
+          {fetcher.data.errors.form ?? t("Couldn't update routes.", "无法更新路由。")}
+        </Callout>
       )}
       <DialogActions>
-        <DialogClose render={<Button>Done</Button>} />
+        <DialogClose render={<Button>{t("Done", "完成")}</Button>} />
       </DialogActions>
     </Dialog>
   );

@@ -1,17 +1,49 @@
+# Dependencies and build caches
 node_modules
-/.react-router
+.pnpm-store/
+/vendor
 /.cache
+/.direnv
+/result
+*.tsbuildinfo
+
+# App and documentation builds
 /build
-/test
-.env
+/.react-router
+/app/utils/cn-tables.ts
+/docs/build/
+/docs/.react-router/
+/docs/.source/
+
+# Go binaries and browser SSH artifacts
+/hp_agent
+/hp_healthcheck
+/hp_ssh
+/fake_sh
 /app/hp_ssh.wasm
 /app/wasm_exec.js
-
 /public/hp_ssh.wasm
 /public/wasm_exec.js
 
-/docs/build/
-/docs/.react-router/
-/.direnv
-/app/utils/cn-tables.ts
-/vendor
+# Local configuration and runtime data
+.env
+.env.*
+!.env.example
+/config.yaml
+/config.yml
+/test
+hp_persist.db
+hp_persist.db-*
+*.log
+
+# Test reports
+/coverage/
+/test-results/
+/playwright-report/
+
+# macOS metadata and editor files
+.DS_Store
+._*
+.idea/
+*.swp
+*.swo

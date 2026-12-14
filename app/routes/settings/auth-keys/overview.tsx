@@ -19,6 +19,7 @@ import { ownsHeadscaleUser } from "~/server/web/headscale-identity";
 import { Capabilities } from "~/server/web/roles";
 import type { PreAuthKey } from "~/types";
 import type { User } from "~/types/User";
+import { useTranslation } from "~/utils/i18n";
 import log from "~/utils/log";
 import { toastClientAction } from "~/utils/toast";
 import { getUserDisplayName } from "~/utils/user";
@@ -137,15 +138,6 @@ export async function loader({ request, context }: Route.LoaderArgs) {
 export const action = authKeysAction;
 export const clientAction = toastClientAction;
 
-const STATUS_OPTIONS = [
-  { value: "active", label: "Active" },
-  { value: "expired", label: "Expired" },
-  { value: "reusable", label: "Reusable" },
-  { value: "ephemeral", label: "Ephemeral" },
-] as const;
-
-type Status = (typeof STATUS_OPTIONS)[number]["value"];
-
 const TAG_ONLY = "__tag_only";
 
 export default function Page({
@@ -160,15 +152,26 @@ export default function Page({
     currentSubject,
   },
 }: Route.ComponentProps) {
+  const { t } = useTranslation();
+  const statusOptions = [
+    { value: "active", label: t("Active", "有效") },
+    { value: "expired", label: t("Expired", "已过期") },
+    { value: "reusable", label: t("Reusable", "可重复使用") },
+    { value: "ephemeral", label: t("Ephemeral", "临时") },
+  ] as const;
+  type Status = (typeof statusOptions)[number]["value"];
   const [selectedUser, setSelectedUser] = useState<string | null>(null);
   const [status, setStatus] = useState<Status | null>("active");
   const allKeys = keys.flatMap(({ preAuthKeys }) => preAuthKeys);
 
+  const missingUsers = missing.map(({ user }) => getUserDisplayName(user)).join(t(", ", "、"));
   const userOptions = [
     ...keys
       .filter((k): k is (typeof keys)[number] & { user: User } => k.user !== null)
       .map(({ user }) => ({ value: user.id, label: getUserDisplayName(user) })),
-    ...(keys.some(({ user }) => user === null) ? [{ value: TAG_ONLY, label: "Tags only" }] : []),
+    ...(keys.some(({ user }) => user === null)
+      ? [{ value: TAG_ONLY, label: t("Tags only", "仅标签") }]
+      : []),
   ];
 
   const filteredKeys = useMemo(() => {
@@ -219,64 +222,74 @@ export default function Page({
         }
         description={
           <>
-            Register machines without signing in.{" "}
+            {t("Register machines without signing in.", "无需交互登录即可注册设备。")}{" "}
             <Link external styled to="https://tailscale.com/kb/1085/auth-keys/">
-              Docs
+              {t("Docs", "文档")}
             </Link>
           </>
         }
-        title="Auth keys"
+        title={t("Auth keys", "认证密钥")}
       />
       {!access && (
         <Callout className="mb-6">
-          Your permissions don't allow creating auth keys. Ask an administrator to create one for
-          you.
+          {t(
+            "Your permissions don't allow creating auth keys. Ask an administrator to create one for you.",
+            "没有创建认证密钥的权限，请联系管理员。",
+          )}
         </Callout>
       )}
       {missing.length > 0 && (
-        <Callout className="mb-6" title="Some keys couldn't be loaded" variant="error">
-          Headplane couldn't fetch the keys for{" "}
-          {missing.map(({ user }) => getUserDisplayName(user)).join(", ")}. Check the server logs
-          for details.
+        <Callout
+          className="mb-6"
+          title={t("Some keys couldn't be loaded", "部分密钥加载失败")}
+          variant="error"
+        >
+          {t(
+            `Headplane couldn't fetch the keys for ${missingUsers}. Check the server logs for details.`,
+            `无法获取 ${missingUsers} 的密钥，请查看服务器日志了解详情。`,
+          )}
         </Callout>
       )}
       {allKeys.length === 0 ? (
-        <p className="text-muted text-sm">No auth keys yet.</p>
+        <p className="text-muted text-sm">{t("No auth keys yet.", "暂无认证密钥。")}</p>
       ) : (
         <>
           <div className="mb-3 flex flex-wrap items-center gap-2">
             {userOptions.length > 1 && (
               <FilterDropdown
-                label="User"
+                label={t("User", "用户")}
                 onChange={setSelectedUser}
                 options={userOptions}
                 value={selectedUser}
               />
             )}
             <FilterDropdown
-              label="Status"
+              label={t("Status", "状态")}
               onChange={(value) => setStatus(value as Status | null)}
-              options={STATUS_OPTIONS}
+              options={statusOptions}
               value={status}
             />
             <span className="text-muted ml-auto text-xs tabular-nums">
-              {filteredKeys.length} {filteredKeys.length === 1 ? "key" : "keys"}
+              {t(
+                `${filteredKeys.length} ${filteredKeys.length === 1 ? "key" : "keys"}`,
+                `共 ${filteredKeys.length} 个密钥`,
+              )}
             </span>
           </div>
           {filteredKeys.length === 0 ? (
             <p className="text-muted border-line border-t py-2.5 text-sm">
-              No keys match these filters.
+              {t("No keys match these filters.", "没有符合筛选条件的密钥。")}
             </p>
           ) : (
             <Table>
               <thead>
                 <tr>
-                  <TableHeader>Key</TableHeader>
-                  <TableHeader>User</TableHeader>
-                  <TableHeader>Expires</TableHeader>
-                  <TableHeader>Created</TableHeader>
+                  <TableHeader>{t("Key", "密钥")}</TableHeader>
+                  <TableHeader>{t("User", "用户")}</TableHeader>
+                  <TableHeader>{t("Expires", "到期时间")}</TableHeader>
+                  <TableHeader>{t("Created", "创建时间")}</TableHeader>
                   <TableHeader className="w-20">
-                    <span className="sr-only">Actions</span>
+                    <span className="sr-only">{t("Actions", "操作")}</span>
                   </TableHeader>
                 </tr>
               </thead>

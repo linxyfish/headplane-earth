@@ -6,6 +6,7 @@ import PageError from "~/components/page-error";
 import PageHeader from "~/components/page-header";
 import { authContext, headscaleConfigContext, integrationContext } from "~/server/context";
 import { Capabilities } from "~/server/web/roles";
+import { useTranslation } from "~/utils/i18n";
 import { toastClientAction } from "~/utils/toast";
 
 import type { Route } from "./+types/overview";
@@ -46,6 +47,7 @@ export const action = dnsAction;
 export const clientAction = toastClientAction;
 
 export default function Page() {
+  const { t } = useTranslation();
   const data = useLoaderData<typeof loader>();
   const isDisabled = data.access === false || data.writable === false;
 
@@ -54,9 +56,12 @@ export default function Page() {
       <PageHeader
         description={
           <>
-            Control how devices on your tailnet resolve names.{" "}
+            {t(
+              "Control how devices on your tailnet resolve names.",
+              "管理网络中设备的域名解析方式。",
+            )}{" "}
             <Link external styled to="https://headscale.net/stable/ref/dns">
-              Docs
+              {t("Docs", "文档")}
             </Link>
           </>
         }
@@ -66,18 +71,26 @@ export default function Page() {
         {isDisabled && (
           <Callout className="mb-6">
             {!data.access
-              ? "Your permissions don't allow changes to DNS settings."
-              : "The Headscale configuration is read-only, so general DNS settings can't be changed here."}
+              ? t(
+                  "Your permissions don't allow changes to DNS settings.",
+                  "没有修改 DNS 设置的权限。",
+                )
+              : t(
+                  "The Headscale configuration is read-only, so general DNS settings can't be changed here.",
+                  "Headscale 配置为只读，无法修改常规 DNS 设置。",
+                )}
           </Callout>
         )}
         {!isDisabled && !data.isAutoApplied && (
           <Callout className="mb-6" variant="warning">
-            Changes are saved to the Headscale configuration but only take effect once Headscale
-            restarts. Set up an{" "}
+            {t(
+              "Changes are saved to the Headscale configuration but only take effect once Headscale restarts. Set up an",
+              "更改会写入 Headscale 配置，重启 Headscale 后生效。配置",
+            )}{" "}
             <Link external styled to="https://headplane.net/configuration/integrations">
-              integration
+              {t("integration", "平台集成")}
             </Link>{" "}
-            to restart it automatically.
+            {t("to restart it automatically.", "后可自动重启。")}
           </Callout>
         )}
         <General

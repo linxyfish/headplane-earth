@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import Button from "~/components/button";
 import Input from "~/components/input";
 import { RemoveButton, Row, RowList } from "~/components/section";
+import { useTranslation } from "~/utils/i18n";
 
 interface TokenListProps {
   label: string;
@@ -33,6 +34,7 @@ export default function TokenList({
   validate,
   normalize,
 }: TokenListProps) {
+  const { t } = useTranslation();
   const [draft, setDraft] = useState("");
 
   const prepare = useMemo(
@@ -110,7 +112,7 @@ export default function TokenList({
         />
         <Button disabled={isDisabled || draftIsInvalid} onClick={() => add(draft)} type="button">
           <Plus className="size-4" />
-          Add
+          {t("Add", "添加")}
         </Button>
       </div>
       {available.length > 0 ? (

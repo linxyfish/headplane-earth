@@ -1,4 +1,4 @@
-import { createHash, createHmac } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
 
 import { eq, lt, sql } from "drizzle-orm";
@@ -10,7 +10,9 @@ import type { Machine } from "~/types";
 import log from "~/utils/log";
 
 import { type HeadplaneUser, authSessions, users } from "../db/schema";
+import { err, ok, type Result } from "../result";
 import type { JwtAuthService } from "./jwt-auth";
+import { createPasswordVerifier } from "./password";
 import { Capabilities, type Role, Roles, capsForRole } from "./roles";
 
 export type Principal =
@@ -20,6 +22,7 @@ export type Principal =
       displayName: string;
       apiKey: string;
     }
+  | { kind: "password"; sessionId: string; displayName: string }
   | UserPrincipal;
 
 export type UserPrincipal = {
@@ -72,6 +75,7 @@ export type NodeAccess = "full" | "owner" | "none";
 export interface AuthServiceOptions {
   secret: string;
   headscaleApiKey?: string;
+  password?: string;
   proxyAuth?: ProxyAuthOptions;
   jwtAuth?: JwtAuthOptions;
   db: NodeSQLiteDatabase;
@@ -97,6 +101,10 @@ export interface AuthService {
     options?: { idToken?: string; maxAge?: number },
   ): Promise<string>;
 
+  signInWithPassword(
+    request: Request,
+    password: string,
+  ): Promise<Result<string, "invalid" | "rate_limited">>;
   createApiKeySession(apiKey: string, displayName: string, maxAge: number): Promise<string>;
   destroySession(request?: Request): Promise<string>;
   findOrCreateUser(
@@ -250,6 +258,17 @@ function cidrContains(range: CidrRange, address: string): boolean {
 }
 
 export function createAuthService(opts: AuthServiceOptions): AuthService {
+  if (opts.password !== undefined && !opts.headscaleApiKey?.trim()) {
+    throw new Error("server.password requires headscale.api_key");
+  }
+  const verifyPassword =
+    opts.password === undefined ? undefined : createPasswordVerifier(opts.password);
+  // Bind the session signature to this password configuration. Enabling or
+  // rotating the password invalidates older cookies without storing the secret.
+  const signingKey =
+    opts.password === undefined
+      ? opts.secret
+      : createHmac("sha256", opts.secret).update(opts.password).digest();
   const requestCache = new WeakMap<Request, Promise<Principal>>();
   const clientAddresses = new WeakMap<Request, string>();
   const proxyAuthCidrs = opts.proxyAuth?.enabled
@@ -274,7 +293,7 @@ export function createAuthService(opts: AuthServiceOptions): AuthService {
     });
 
     const signed = Buffer.from(JSON.stringify(payload)).toString("base64url");
-    const hmac = createHmac("sha256", opts.secret).update(signed).digest("base64url");
+    const hmac = createHmac("sha256", signingKey).update(signed).digest("base64url");
     return cookie.serialize(`${signed}.${hmac}`);
   }
 
@@ -297,10 +316,12 @@ export function createAuthService(opts: AuthServiceOptions): AuthService {
     }
 
     const signed = raw.slice(0, dotIndex);
-    const hmac = raw.slice(dotIndex + 1);
-    const expected = createHmac("sha256", opts.secret).update(signed).digest("base64url");
+    const hmac = Buffer.from(raw.slice(dotIndex + 1));
+    const expected = Buffer.from(
+      createHmac("sha256", signingKey).update(signed).digest("base64url"),
+    );
 
-    if (hmac !== expected) {
+    if (hmac.length !== expected.length || !timingSafeEqual(hmac, expected)) {
       throw new Error("Invalid session cookie signature");
     }
 
@@ -497,12 +518,18 @@ export function createAuthService(opts: AuthServiceOptions): AuthService {
       throw new Error("Session not found");
     }
 
-    if (session.expires_at < new Date()) {
+    if (session.expires_at <= new Date()) {
       await opts.db.delete(authSessions).where(eq(authSessions.id, session.id));
       throw new Error("Session expired");
     }
 
+    if (session.kind === "password") {
+      if (!verifyPassword) throw new Error("Password sign-in is disabled");
+      return { kind: "password", sessionId: session.id, displayName: "Administrator" };
+    }
+
     if (session.kind === "api_key") {
+      if (verifyPassword) throw new Error("API key sign-in is disabled");
       if (!payload.api_key) {
         throw new Error("API key session missing credential");
       }
@@ -558,7 +585,7 @@ export function createAuthService(opts: AuthServiceOptions): AuthService {
   }
 
   function can(principal: Principal, capabilities: Capabilities): boolean {
-    if (principal.kind === "api_key") {
+    if (principal.kind === "api_key" || principal.kind === "password") {
       return true;
     }
 
@@ -571,7 +598,7 @@ export function createAuthService(opts: AuthServiceOptions): AuthService {
       return "full";
     }
 
-    if (principal.kind === "api_key" || !can(principal, Capabilities.ui_access)) {
+    if (!isUserPrincipal(principal) || !can(principal, Capabilities.ui_access)) {
       return "none";
     }
 
@@ -615,11 +642,32 @@ export function createAuthService(opts: AuthServiceOptions): AuthService {
     return encodeCookie({ sid, profile }, maxAge);
   }
 
+  async function signInWithPassword(
+    request: Request,
+    password: string,
+  ): Promise<Result<string, "invalid" | "rate_limited">> {
+    if (!verifyPassword) return err("invalid");
+    // Only use the direct socket address. Request headers are untrusted.
+    const address = normalizeIpAddress(clientAddresses.get(request) ?? "unknown");
+    const result = await verifyPassword(password, address);
+    if (result !== "valid") return err(result);
+
+    const sid = randomBytes(32).toString("base64url");
+    const maxAge = opts.cookie.maxAge;
+    await opts.db.insert(authSessions).values({
+      id: sid,
+      kind: "password",
+      expires_at: new Date(Date.now() + maxAge * 1000),
+    });
+    return ok(await encodeCookie({ sid }, maxAge));
+  }
+
   async function createApiKeySession(
     apiKey: string,
     displayName: string,
     maxAge: number,
   ): Promise<string> {
+    if (verifyPassword) throw new Error("API key sign-in is disabled");
     const sid = ulid();
     await opts.db.insert(authSessions).values({
       id: sid,
@@ -644,7 +692,7 @@ export function createAuthService(opts: AuthServiceOptions): AuthService {
 
     const cookie = createCookie(opts.cookie.name, { ...opts.cookie, httpOnly: true });
 
-    return cookie.serialize("", { expires: new Date(0) });
+    return cookie.serialize("", { maxAge: 0, expires: new Date(0) });
   }
 
   async function findOrCreateUser(
@@ -849,6 +897,7 @@ export function createAuthService(opts: AuthServiceOptions): AuthService {
     nodeAccess,
     getHeadscaleApiKey,
     createOidcSession,
+    signInWithPassword,
     createApiKeySession,
     destroySession,
     findOrCreateUser,

@@ -1,6 +1,7 @@
 import ActionDialog from "~/components/action-dialog";
 import Callout from "~/components/callout";
 import Select from "~/components/select";
+import { useTranslation } from "~/utils/i18n";
 
 interface LinkUserProps {
   headplaneUserId: string;
@@ -19,33 +20,45 @@ export default function LinkUser({
   isOpen,
   setIsOpen,
 }: LinkUserProps) {
+  const { t } = useTranslation();
   const hasChoices = headscaleUsers.length > 0;
 
   return (
     <ActionDialog
-      description="The linked Headscale user decides which machines they can manage and enables self-service features."
+      description={t(
+        "The linked Headscale user decides which machines they can manage and enables self-service features.",
+        "关联的 Headscale 用户决定了可管理的设备及可用的自助服务。",
+      )}
       fields={{ headplane_user_id: headplaneUserId }}
       intent="link"
       isDisabled={!hasChoices}
       onOpenChange={setIsOpen}
       open={isOpen}
-      submitLabel="Link user"
-      title={`Link a Headscale user to ${displayName}`}
+      submitLabel={t("Link user", "关联用户")}
+      title={t(`Link a Headscale user to ${displayName}`, `为 ${displayName} 关联 Headscale 用户`)}
     >
       {hasChoices ? (
         <Select
           defaultValue={currentLink ?? null}
           items={headscaleUsers.map((user) => ({
             value: user.id,
-            label: user.id === currentLink ? `${user.name} (current)` : user.name,
+            label:
+              user.id === currentLink
+                ? t(`${user.name} (current)`, `${user.name}（当前关联）`)
+                : user.name,
           }))}
-          label="Headscale user"
+          label={t("Headscale user", "Headscale 用户")}
           name="headscale_user_id"
-          placeholder="Select a Headscale user"
+          placeholder={t("Select a Headscale user", "选择 Headscale 用户")}
           required
         />
       ) : (
-        <Callout>Every Headscale user is already linked to another account.</Callout>
+        <Callout>
+          {t(
+            "Every Headscale user is already linked to another account.",
+            "所有 Headscale 用户均已关联其他账号。",
+          )}
+        </Callout>
       )}
     </ActionDialog>
   );

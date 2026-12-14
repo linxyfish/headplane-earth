@@ -13,6 +13,7 @@ import {
   DialogTitle,
 } from "~/components/dialog";
 import type { ActionResult } from "~/utils/form";
+import { useTranslation } from "~/utils/i18n";
 
 export interface ActionDialogProps {
   title: string;
@@ -46,6 +47,7 @@ export default function ActionDialog({
   children,
   success,
 }: ActionDialogProps) {
+  const { t } = useTranslation();
   const fetcher = useFetcher<ActionResult>();
   const [internalOpen, setInternalOpen] = useState(false);
   const [hasSubmitted, setHasSubmitted] = useState(false);
@@ -95,7 +97,7 @@ export default function ActionDialog({
         <>
           {success(result.data ?? {})}
           <DialogActions>
-            <DialogClose render={<Button>Done</Button>} />
+            <DialogClose render={<Button>{t("Done", "完成")}</Button>} />
           </DialogActions>
         </>
       ) : (
@@ -115,7 +117,7 @@ export default function ActionDialog({
             {children}
             {errors?.form && <Callout variant="error">{errors.form}</Callout>}
             <DialogActions>
-              <DialogClose disabled={isPending} render={<Button>Cancel</Button>} />
+              <DialogClose disabled={isPending} render={<Button>{t("Cancel", "取消")}</Button>} />
               <Button
                 disabled={isDisabled}
                 pending={isPending}

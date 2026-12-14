@@ -14,7 +14,9 @@ import {
   headscaleContext,
   requestApiContext,
 } from "~/server/context";
+import { isUserPrincipal } from "~/server/web/auth";
 import { autoLink } from "~/server/web/link";
+import { useTranslation } from "~/utils/i18n";
 
 import type { Route } from "./+types/page";
 import { isSSHError, SSHError, sshErrors } from "./errors";
@@ -40,7 +42,7 @@ export async function loader({ request, params, context, url }: Route.LoaderArgs
   }
 
   const { principal, api } = await getRequestApi(request);
-  if (principal.kind === "api_key") {
+  if (!isUserPrincipal(principal)) {
     throw data(sshErrors.oidc_required, 403);
   }
 
@@ -120,6 +122,7 @@ function generateHostname(username: string) {
 }
 
 export default function Page({ loaderData }: Route.ComponentProps) {
+  const { t } = useTranslation();
   const { hostname, username, offline, node, compatibilityWarning } = loaderData;
   const wasmUrl = useHref("/hp_ssh.wasm");
   preload(wasmUrl, { as: "fetch", type: "application/wasm", crossOrigin: "anonymous" });
@@ -129,11 +132,14 @@ export default function Page({ loaderData }: Route.ComponentProps) {
       <>
         <BrowserSSHCompatibilityBanner warning={compatibilityWarning} />
         <Shell
-          description="It isn't connected to the tailnet right now. Start Tailscale on it, then try again."
-          title={`${hostname} is offline`}
+          description={t(
+            "It isn't connected to the tailnet right now. Start Tailscale on it, then try again.",
+            "设备当前离线。请在设备上启动 Tailscale 后重试。",
+          )}
+          title={t(`${hostname} is offline`, `${hostname} 当前离线`)}
         >
           <Button onClick={() => window.location.reload()} variant="primary">
-            Try again
+            {t("Try again", "重试")}
           </Button>
         </Shell>
       </>
@@ -162,6 +168,7 @@ function BrowserSSHCompatibilityBanner({
 }: {
   warning: { version: string } | null | undefined;
 }) {
+  const { t } = useTranslation();
   if (!warning) return null;
 
   return (
@@ -170,11 +177,21 @@ function BrowserSSHCompatibilityBanner({
         className="bg-raised"
         isDismissable
         variant="warning"
-        title={`Browser SSH is broken on Headscale ${warning.version}`}
+        title={t(
+          `Browser SSH is broken on Headscale ${warning.version}`,
+          `Headscale ${warning.version} 不支持浏览器 SSH`,
+        )}
       >
-        Headscale 0.29 beta releases through 0.29.1 reject Tailscale's browser/WASM{" "}
-        <Code>/ts2021</Code> WebSocket request with <Code>405 Method Not Allowed</Code>. Upgrade
-        Headscale to 0.29.2 or newer, or use Headscale 0.28.x.
+        {t(
+          "Headscale 0.29 beta releases through 0.29.1 reject Tailscale's browser/WASM",
+          "从 Headscale 0.29 测试版到 0.29.1 均会拒绝 Tailscale 浏览器端的",
+        )}{" "}
+        <Code>/ts2021</Code> {t("WebSocket request with", "WebSocket 请求，并返回")}{" "}
+        <Code>405 Method Not Allowed</Code>
+        {t(
+          ". Upgrade Headscale to 0.29.2 or newer, or use Headscale 0.28.x.",
+          "。请升级至 Headscale 0.29.2 或更高版本，或使用 0.28.x。",
+        )}
       </Callout>
     </div>
   );
@@ -191,11 +208,12 @@ function SSHConsole({
   wasmUrl: string;
   node: { ipAddress: string; controlURL: string; preAuthKey: string; ephemeralHostname: string };
 }) {
+  const { t } = useTranslation();
   const [ipn, setIpn] = useState<IPN | null>(null);
   const [isTerminalShown, setIsTerminalShown] = useState(false);
   const [isWasmMissing, setIsWasmMissing] = useState(false);
   const [authUrl, setAuthUrl] = useState<string>();
-  const [status, setStatus] = useState("Joining Tailnet…");
+  const [status, setStatus] = useState(t("Joining Tailnet…", "正在加入网络…"));
   const wasmHelperUrl = useHref("/wasm_exec.js");
 
   // Stable, so the terminal isn't torn down and reconnected on re-render.
@@ -217,12 +235,12 @@ function SSHConsole({
       wasmUrl,
       wasmHelperUrl,
       onPanic: (error) => {
-        if (!cancelled) setStatus(`Tailnet node stopped: ${error}`);
+        if (!cancelled) setStatus(t(`Tailnet node stopped: ${error}`, `网络节点已停止：${error}`));
       },
     }).then(
       (instance) => {
         if (cancelled) return;
-        setStatus(`Connecting to ${hostname}…`);
+        setStatus(t(`Connecting to ${hostname}…`, `正在连接到 ${hostname}…`));
         setIpn(instance);
       },
       (error: unknown) => {
@@ -232,7 +250,12 @@ function SSHConsole({
           return;
         }
 
-        setStatus(`Failed to join Tailnet: ${error instanceof Error ? error.message : error}`);
+        setStatus(
+          t(
+            `Failed to join Tailnet: ${error instanceof Error ? error.message : error}`,
+            `加入网络失败：${error instanceof Error ? error.message : error}`,
+          ),
+        );
       },
     );
 
@@ -248,10 +271,14 @@ function SSHConsole({
   return (
     <div className="fixed inset-0 flex flex-col bg-black">
       {authUrl && (
-        <Callout className="m-4" title="Sign in to continue" variant="warning">
-          {hostname} needs you to sign in again before it opens the session.{" "}
+        <Callout className="m-4" title={t("Sign in to continue", "登录以继续")} variant="warning">
+          {hostname}{" "}
+          {t(
+            "needs you to sign in again before it opens the session.",
+            "需要你重新登录后才能打开会话。",
+          )}{" "}
           <Link external styled to={authUrl}>
-            Sign in
+            {t("Sign in", "登录")}
           </Link>
         </Callout>
       )}

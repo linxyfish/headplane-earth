@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 
 import Button from "~/components/button";
 import List from "~/components/list";
+import { useTranslation } from "~/utils/i18n";
 
 // Chrome shared by the rules and the tags/groups editors.
 
@@ -15,6 +16,7 @@ interface SectionProps {
 }
 
 export function Section({ title, description, isDisabled, onAdd, children }: SectionProps) {
+  const { t } = useTranslation();
   return (
     <section>
       <div className="mb-3 flex items-end justify-between gap-4">
@@ -24,7 +26,7 @@ export function Section({ title, description, isDisabled, onAdd, children }: Sec
         </div>
         <Button className="shrink-0" disabled={isDisabled} onClick={onAdd} type="button">
           <Plus className="size-4" />
-          Add
+          {t("Add", "添加")}
         </Button>
       </div>
       <List>{children}</List>
@@ -43,10 +45,11 @@ interface RowActionsProps {
 }
 
 export function RowActions({ isDisabled, onEdit, onDelete }: RowActionsProps) {
+  const { t } = useTranslation();
   return (
     <div className="flex shrink-0 items-center gap-1">
       <Button
-        aria-label="Edit"
+        aria-label={t("Edit", "编辑")}
         disabled={isDisabled}
         onClick={onEdit}
         size="sm"
@@ -56,7 +59,7 @@ export function RowActions({ isDisabled, onEdit, onDelete }: RowActionsProps) {
         <Pencil className="h-4 w-4" />
       </Button>
       <Button
-        aria-label="Delete"
+        aria-label={t("Delete", "删除")}
         disabled={isDisabled}
         onClick={onDelete}
         size="sm"

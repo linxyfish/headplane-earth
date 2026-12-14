@@ -4,6 +4,7 @@ import Callout from "~/components/callout";
 import Section, { SettingList, SettingRow } from "~/components/section";
 import Switch from "~/components/switch";
 import type { ActionResult } from "~/utils/form";
+import { useTranslation } from "~/utils/i18n";
 
 import RenameTailnet from "./rename-tailnet";
 
@@ -15,16 +16,23 @@ interface Props {
 }
 
 export default function General({ baseDomain, isMagicDns, isOverrideDns, isDisabled }: Props) {
+  const { t } = useTranslation();
   const magic = useToggle("toggle_magic", isMagicDns);
   const override = useToggle("override_dns", isOverrideDns);
   const error = magic.error ?? override.error;
 
   return (
-    <Section description="Your tailnet domain and how devices pick a DNS server." title="General">
+    <Section
+      description={t(
+        "Your tailnet domain and how devices pick a DNS server.",
+        "管理网络域名和设备的 DNS 服务器选择方式。",
+      )}
+      title={t("General", "常规")}
+    >
       <SettingList>
         <SettingRow
           action={<RenameTailnet isDisabled={isDisabled} name={baseDomain} />}
-          label="Tailnet name"
+          label={t("Tailnet name", "网络名称")}
         >
           <span className="font-mono text-xs">{baseDomain}</span>
         </SettingRow>
@@ -40,9 +48,14 @@ export default function General({ baseDomain, isMagicDns, isOverrideDns, isDisab
           label="Magic DNS"
         >
           {magic.isEnabled ? (
-            <span className="font-mono text-xs">[device].{baseDomain}</span>
+            <span className="font-mono text-xs">
+              {t("[device].", "[设备].")}
+              {baseDomain}
+            </span>
           ) : (
-            <span className="text-muted">Devices are only reachable by IP</span>
+            <span className="text-muted">
+              {t("Devices are only reachable by IP", "仅可通过 IP 地址访问设备")}
+            </span>
           )}
         </SettingRow>
         <SettingRow
@@ -50,16 +63,19 @@ export default function General({ baseDomain, isMagicDns, isOverrideDns, isDisab
             <Switch
               checked={override.isEnabled}
               disabled={isDisabled}
-              label="Override local DNS"
+              label={t("Override local DNS", "覆盖本地 DNS")}
               onCheckedChange={override.submit}
             />
           }
-          label="Override local DNS"
+          label={t("Override local DNS", "覆盖本地 DNS")}
         >
           <span className="text-muted">
             {override.isEnabled
-              ? "Devices send all queries to the nameservers below"
-              : "Devices keep their own DNS settings"}
+              ? t(
+                  "Devices send all queries to the nameservers below",
+                  "设备将所有查询发送至下方服务器",
+                )
+              : t("Devices keep their own DNS settings", "设备保留自己的 DNS 设置")}
           </span>
         </SettingRow>
       </SettingList>
@@ -75,6 +91,7 @@ export default function General({ baseDomain, isMagicDns, isOverrideDns, isDisab
 // Each switch gets its own fetcher so flipping both quickly doesn't cancel
 // the first submit.
 function useToggle(intent: string, isSaved: boolean) {
+  const { t } = useTranslation();
   const fetcher = useFetcher<ActionResult>();
   const pending = fetcher.formData?.get("enabled");
 
@@ -82,7 +99,7 @@ function useToggle(intent: string, isSaved: boolean) {
     isEnabled: pending ? pending === "true" : isSaved,
     error:
       fetcher.data?.ok === false
-        ? (fetcher.data.errors.form ?? "Couldn't save the setting.")
+        ? (fetcher.data.errors.form ?? t("Couldn't save the setting.", "无法保存设置。"))
         : undefined,
     submit: (checked: boolean) => {
       fetcher.submit({ intent, enabled: String(checked) }, { method: "POST" });

@@ -8,11 +8,13 @@ import {
 } from "react-router";
 
 import Avatar from "~/components/avatar";
+import LanguageSwitch from "~/components/language-switch";
 import Link from "~/components/link";
 import LogoMark from "~/components/logo-mark";
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "~/components/menu";
 import cn from "~/utils/cn";
 import type { ColorScheme } from "~/utils/color-scheme";
+import { useTranslation } from "~/utils/i18n";
 
 export interface HeaderProps {
   user: {
@@ -33,25 +35,26 @@ export interface HeaderProps {
   configAvailable: boolean;
 }
 
-const tabs = [
-  { to: "/machines", label: "Machines", key: "machines" },
-  { to: "/users", label: "Users", key: "users" },
-  { to: "/acls", label: "Access controls", key: "policy" },
-  { to: "/dns", label: "DNS", key: "dns" },
-  { to: "/settings", label: "Settings", key: "settings" },
-] as const;
-
-const colorSchemes = [
-  { value: "system", label: "System", icon: Monitor },
-  { value: "light", label: "Light", icon: Sun },
-  { value: "dark", label: "Dark", icon: Moon },
-] as const satisfies ReadonlyArray<{
-  value: ColorScheme;
-  label: string;
-  icon: typeof Monitor;
-}>;
-
 export default function Header({ user, access, configAvailable }: HeaderProps) {
+  const { t } = useTranslation();
+  const tabs = [
+    { to: "/machines", label: t("Machines", "设备"), key: "machines" },
+    { to: "/users", label: t("Users", "用户"), key: "users" },
+    { to: "/acls", label: t("Access controls", "访问控制"), key: "policy" },
+    { to: "/dns", label: "DNS", key: "dns" },
+    { to: "/settings", label: t("Settings", "设置"), key: "settings" },
+  ] as const;
+
+  const colorSchemes = [
+    { value: "system", label: t("System", "跟随系统"), icon: Monitor },
+    { value: "light", label: t("Light", "浅色"), icon: Sun },
+    { value: "dark", label: t("Dark", "深色"), icon: Moon },
+  ] as const satisfies ReadonlyArray<{
+    value: ColorScheme;
+    label: string;
+    icon: typeof Monitor;
+  }>;
+
   const submit = useSubmit();
   const navigate = useNavigate();
   const showTabs = access.ui;
@@ -94,10 +97,11 @@ export default function Header({ user, access, configAvailable }: HeaderProps) {
           </nav>
         )}
         <div className="ml-auto flex shrink-0 items-center gap-x-2">
+          <LanguageSwitch />
           {showTabs && (
             <Menu>
               <MenuTrigger className="text-muted hover:bg-hover hover:text-fg size-8 rounded-md md:hidden">
-                <MenuIcon aria-label="Navigation" className="size-4" />
+                <MenuIcon aria-label={t("Navigation", "导航")} className="size-4" />
               </MenuTrigger>
               <MenuContent align="end">
                 {visibleTabs.map((tab) => (
@@ -116,12 +120,12 @@ export default function Header({ user, access, configAvailable }: HeaderProps) {
           )}
           <Menu>
             <MenuTrigger className="text-muted hover:bg-hover hover:text-fg size-8 rounded-md">
-              <CircleQuestionMark aria-label="Help" className="size-4" />
+              <CircleQuestionMark aria-label={t("Help", "帮助")} className="size-4" />
             </MenuTrigger>
             <MenuContent align="end">
               <MenuItem>
                 <Link external to="https://headplane.net">
-                  Docs
+                  {t("Docs", "文档")}
                 </Link>
               </MenuItem>
               <MenuItem>
@@ -131,7 +135,7 @@ export default function Header({ user, access, configAvailable }: HeaderProps) {
               </MenuItem>
               <MenuItem>
                 <Link external to="https://tailscale.com/download">
-                  Download
+                  {t("Download", "下载")}
                 </Link>
               </MenuItem>
             </MenuContent>
@@ -145,12 +149,14 @@ export default function Header({ user, access, configAvailable }: HeaderProps) {
                 <div className="text-fg">
                   {user.subject === "api_key" ? (
                     <>
-                      <p className="font-semibold">API Key</p>
+                      <p className="font-semibold">{t("API Key", "API 密钥")}</p>
                       <p>{user.name}</p>
                     </>
                   ) : (
                     <>
-                      <p className="font-semibold">{user.name}</p>
+                      <p className="font-semibold">
+                        {user.subject === "password" ? t("Administrator", "管理员") : user.name}
+                      </p>
                       {user.email && <p>{user.email}</p>}
                     </>
                   )}
@@ -179,7 +185,7 @@ export default function Header({ user, access, configAvailable }: HeaderProps) {
                 variant="danger"
                 onClick={() => submit({}, { action: "/logout", method: "POST" })}
               >
-                Logout
+                {t("Logout", "退出登录")}
               </MenuItem>
             </MenuContent>
           </Menu>

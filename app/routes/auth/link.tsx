@@ -6,6 +6,7 @@ import { authContext } from "~/server/context";
 import { isUserPrincipal } from "~/server/web/auth";
 import { autoLink, listPickableUsers } from "~/server/web/link";
 import { Capabilities } from "~/server/web/roles";
+import { useTranslation } from "~/utils/i18n";
 
 import type { Route } from "./+types/link";
 import Shell, { SignedIn } from "./login/shell";
@@ -64,21 +65,25 @@ export async function action({ request, context }: Route.ActionArgs) {
 }
 
 export default function Page({ loaderData, actionData }: Route.ComponentProps) {
+  const { t } = useTranslation();
   const navigation = useNavigation();
 
   return (
     <Shell
-      description="Headplane couldn't match your sign-in to a Headscale user. Pick the one that's yours."
-      title="Link your account"
+      description={t(
+        "Headplane couldn't match your sign-in to a Headscale user. Pick the one that's yours.",
+        "无法自动匹配 Headscale 用户。请选择对应的用户。",
+      )}
+      title={t("Link your account", "关联账号")}
     >
       <Form className="flex flex-col gap-3" method="POST">
         <Select
           errorMessage={actionData?.message}
           invalid={actionData !== undefined}
           items={loaderData.users.map((u) => ({ value: u.id, label: u.name }))}
-          label="Headscale user"
+          label={t("Headscale user", "Headscale 用户")}
           name="headscale_user_id"
-          placeholder="Select a user"
+          placeholder={t("Select a user", "选择用户")}
           required
         />
         <Button
@@ -87,15 +92,17 @@ export default function Page({ loaderData, actionData }: Route.ComponentProps) {
           type="submit"
           variant="primary"
         >
-          Link account
+          {t("Link account", "关联账号")}
         </Button>
         <Button className="w-full" nativeButton={false} render={<RouterLink to="/" />}>
-          Skip for now
+          {t("Skip for now", "暂时跳过")}
         </Button>
       </Form>
       <p className="text-muted mt-6 text-sm">
-        You'll add machines and create auth keys as this user. You can change it later from the
-        Users page.
+        {t(
+          "You'll add machines and create auth keys as this user. You can change it later from the Users page.",
+          "将以该用户的身份添加设备和创建认证密钥。稍后可在用户页面更改。",
+        )}
       </p>
       <SignedIn name={loaderData.email} />
     </Shell>

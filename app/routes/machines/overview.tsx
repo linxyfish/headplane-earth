@@ -29,6 +29,7 @@ import { nodesResource, usersResource } from "~/server/headscale/live-store";
 import { latestTailscaleVersion } from "~/server/tailscale-release";
 import { Capabilities } from "~/server/web/roles";
 import cn from "~/utils/cn";
+import { useTranslation } from "~/utils/i18n";
 import {
   extractTagOwnerTags,
   mapNodes,
@@ -38,6 +39,7 @@ import {
 import { toastClientAction } from "~/utils/toast";
 
 import type { Route } from "./+types/overview";
+import DerpPanel from "./components/derp-panel";
 import { MachineFilters } from "./components/machine-filters";
 import MachineRow from "./components/machine-row";
 import NewMachine from "./dialogs/new";
@@ -82,6 +84,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   return {
     agent: agentSync
       ? {
+          derp: agents?.derp(),
           syncedAt: agentSync.syncedAt?.toISOString() ?? null,
           nodeCount: agentSync.nodeCount,
           nodeKey: agents?.agentNodeKey(),
@@ -125,6 +128,7 @@ const ROUTE_MATCH: Record<string, (n: PopulatedNode) => boolean> = {
 };
 
 export default function Page({ loaderData }: Route.ComponentProps) {
+  const { t } = useTranslation();
   const [searchParams, setSearchParams] = useSearchParams();
   const [sortField, setSortField] = useState<SortField>("name");
   const [sortDirection, setSortDirection] = useState<SortDirection>("asc");
@@ -260,29 +264,34 @@ export default function Page({ loaderData }: Route.ComponentProps) {
         }
         description={
           <>
-            Devices connected to your tailnet.{" "}
+            {t("Devices connected to your tailnet.", "查看和管理已加入网络的设备。")}{" "}
             <Link external styled to="https://tailscale.com/kb/1372/manage-devices">
-              Docs
+              {t("Docs", "文档")}
             </Link>
           </>
         }
-        title="Machines"
+        title={t("Machines", "设备")}
+      />
+      <DerpPanel
+        nodes={loaderData.populatedNodes}
+        agent={loaderData.agent}
+        writable={loaderData.writable}
       />
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <div className="relative w-64 max-w-full">
           <Search className="text-faint pointer-events-none absolute top-1/2 left-2.5 z-10 size-3.5 -translate-y-1/2" />
           <Input
             className="[&_input]:pl-8"
-            label="Search machines"
+            label={t("Search machines", "搜索设备")}
             labelHidden
             maxLength={100}
             onChange={setSearchQuery}
-            placeholder="Search by name or IP"
+            placeholder={t("Search by name or IP", "按名称或 IP 搜索")}
             value={searchQuery}
           />
           {searchQuery && (
             <button
-              aria-label="Clear search"
+              aria-label={t("Clear search", "清除搜索")}
               className={cn(
                 "absolute right-2 top-1/2 -translate-y-1/2",
                 "p-1 rounded-full",
@@ -299,15 +308,21 @@ export default function Page({ loaderData }: Route.ComponentProps) {
         <MachineFilters users={loaderData.users} populatedNodes={loaderData.populatedNodes} />
         <span className="text-muted ml-auto text-xs whitespace-nowrap tabular-nums">
           {searchQuery || hasActiveFilters
-            ? `Showing ${filteredAndSortedNodes.length} of ${loaderData.populatedNodes.length} machines`
-            : `${loaderData.populatedNodes.length} machines`}
+            ? t(
+                `Showing ${filteredAndSortedNodes.length} of ${loaderData.populatedNodes.length} machines`,
+                `显示 ${filteredAndSortedNodes.length} 台，共 ${loaderData.populatedNodes.length} 台`,
+              )
+            : t(
+                `${loaderData.populatedNodes.length} machines`,
+                `共 ${loaderData.populatedNodes.length} 台设备`,
+              )}
         </span>
       </div>
       <Table>
         <thead>
           <tr>
             <SortHeader field="name" {...sortProps}>
-              Name
+              {t("Name", "名称")}
             </SortHeader>
             <SortHeader
               className="w-1/4"
@@ -318,8 +333,11 @@ export default function Page({ loaderData }: Route.ComponentProps) {
                     <Tooltip
                       content={
                         <span className="font-normal">
-                          Since MagicDNS is enabled, you can access devices based on their name and
-                          also at <Code>[name].{loaderData.magic}</Code>
+                          {t(
+                            "Since MagicDNS is enabled, you can access devices based on their name and also at",
+                            "已启用 MagicDNS，可通过设备名称或以下地址访问",
+                          )}{" "}
+                          <Code>[name].{loaderData.magic}</Code>
                         </span>
                       }
                     >
@@ -330,18 +348,18 @@ export default function Page({ loaderData }: Route.ComponentProps) {
               }
               {...sortProps}
             >
-              Addresses
+              {t("Addresses", "地址")}
             </SortHeader>
             {loaderData.agent !== undefined ? (
               <SortHeader field="version" {...sortProps}>
-                Version
+                {t("Version", "版本")}
               </SortHeader>
             ) : undefined}
             <SortHeader field="lastSeen" {...sortProps}>
-              Last seen
+              {t("Last seen", "最近在线")}
             </SortHeader>
             <TableHeader className="w-12">
-              <span className="sr-only">Actions</span>
+              <span className="sr-only">{t("Actions", "操作")}</span>
             </TableHeader>
           </tr>
         </thead>
@@ -352,7 +370,7 @@ export default function Page({ loaderData }: Route.ComponentProps) {
                 className="text-muted py-8 text-center"
                 colSpan={loaderData.agent !== undefined ? 5 : 4}
               >
-                No machines match the current filters
+                {t("No machines match the current filters", "没有符合筛选条件的设备")}
               </TableCell>
             </tr>
           ) : (

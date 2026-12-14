@@ -18,6 +18,7 @@ import {
 import { nodesResource, usersResource } from "~/server/headscale/live-store";
 import { Capabilities } from "~/server/web/roles";
 import { getOSInfo, getTSVersion } from "~/utils/host-info";
+import { useTranslation } from "~/utils/i18n";
 import { extractTagOwnerTags, isNoExpiry, mapNodes, sortAssignableTags } from "~/utils/node-info";
 import { toastClientAction } from "~/utils/toast";
 import { getUserDisplayName, isTaggedDevicesUser } from "~/utils/user";
@@ -113,6 +114,7 @@ export default function Page({
     supportsDisablingKeyExpiry,
   },
 }: Route.ComponentProps) {
+  const { t, locale } = useTranslation();
   const [showRouting, setShowRouting] = useState(false);
 
   const uiTags = useMemo(() => {
@@ -123,13 +125,17 @@ export default function Page({
   const { subnetApprovedRoutes, subnetWaitingRoutes, exitRoutes, exitApproved } =
     node.customRouting;
   const exitStatus =
-    exitRoutes.length === 0 ? "Not advertised" : exitApproved ? "Approved" : "Waiting for approval";
+    exitRoutes.length === 0
+      ? t("Not advertised", "未发布")
+      : exitApproved
+        ? t("Approved", "已批准")
+        : t("Waiting for approval", "待审批");
 
   return (
     <div className="max-w-5xl">
-      <nav aria-label="Breadcrumb" className="text-muted mb-3 text-sm">
+      <nav aria-label={t("Breadcrumb", "路径导航")} className="text-muted mb-3 text-sm">
         <Link className="hover:text-fg" to="/machines">
-          Machines
+          {t("Machines", "设备")}
         </Link>
         <span className="mx-1.5">/</span>
         <span className="text-fg">{node.givenName}</span>
@@ -172,109 +178,171 @@ export default function Page({
       <Section
         action={
           access === "full" ? (
-            <Button onClick={() => setShowRouting(true)}>Edit routes</Button>
+            <Button onClick={() => setShowRouting(true)}>{t("Edit routes", "编辑路由")}</Button>
           ) : undefined
         }
         description={
           <>
-            Expose subnets or route all traffic through this machine.{" "}
+            {t(
+              "Expose subnets or route all traffic through this machine.",
+              "发布子网或通过此设备转发全部流量。",
+            )}{" "}
             <Link external styled to="https://tailscale.com/kb/1019/subnets">
-              Docs
+              {t("Docs", "文档")}
             </Link>
           </>
         }
-        title="Routing"
+        title={t("Routing", "路由")}
       >
         <SettingList>
           <Attribute
             isMono={subnetApprovedRoutes.length > 0}
-            name="Subnet routes"
-            tooltip="Traffic to these routes is sent through this machine."
-            value={subnetApprovedRoutes.length > 0 ? subnetApprovedRoutes.join("\n") : "None"}
+            name={t("Subnet routes", "子网路由")}
+            tooltip={t(
+              "Traffic to these routes is sent through this machine.",
+              "发往这些网段的流量会经过此设备。",
+            )}
+            value={
+              subnetApprovedRoutes.length > 0 ? subnetApprovedRoutes.join("\n") : t("None", "无")
+            }
           />
           {subnetWaitingRoutes.length > 0 ? (
             <Attribute
               isMono
-              name="Waiting for approval"
-              tooltip="This machine advertises these routes, but they must be approved before traffic is sent to them."
+              name={t("Waiting for approval", "待审批")}
+              tooltip={t(
+                "This machine advertises these routes, but they must be approved before traffic is sent to them.",
+                "此设备已发布以下路由，获批后才能转发流量。",
+              )}
               value={subnetWaitingRoutes.join("\n")}
             />
           ) : undefined}
           <Attribute
-            name="Exit node"
-            tooltip="Whether this machine can route all internet traffic for your tailnet."
+            name={t("Exit node", "出口节点")}
+            tooltip={t(
+              "Whether this machine can route all internet traffic for your tailnet.",
+              "此设备能否为网络转发全部互联网流量。",
+            )}
             value={exitStatus}
           />
         </SettingList>
       </Section>
-      <Section description="Who owns this machine and what it runs." title="Machine">
+      <Section
+        description={t("Who owns this machine and what it runs.", "查看设备所有者和运行环境。")}
+        title={t("Machine", "设备")}
+      >
         <SettingList>
-          <Attribute name="Owner" value={node.user ? getUserDisplayName(node.user) : "Tag-owned"} />
-          <Attribute name="Machine name" value={node.givenName} />
           <Attribute
-            name="OS hostname"
-            tooltip="Published by the machine's operating system and used as the default machine name."
+            name={t("Owner", "所有者")}
+            value={node.user ? getUserDisplayName(node.user) : t("Tag-owned", "按标签管理")}
+          />
+          <Attribute name={t("Machine name", "设备名称")} value={node.givenName} />
+          <Attribute
+            name={t("OS hostname", "系统主机名")}
+            tooltip={t(
+              "Published by the machine's operating system and used as the default machine name.",
+              "由操作系统提供，默认用作设备名称。",
+            )}
             value={node.name}
           />
           {stats ? (
             <>
-              <Attribute name="OS" value={getOSInfo(stats)} />
-              <Attribute isMono name="Tailscale version" value={getTSVersion(stats)} />
+              <Attribute name={t("OS", "操作系统")} value={getOSInfo(stats)} />
+              <Attribute
+                isMono
+                name={t("Tailscale version", "Tailscale 版本")}
+                value={getTSVersion(stats)}
+              />
             </>
           ) : undefined}
-          <Attribute name="Created" value={new Date(node.createdAt).toLocaleString()} />
           <Attribute
-            name="Last seen"
-            value={node.online ? "Connected" : new Date(node.lastSeen).toLocaleString()}
+            name={t("Created", "创建时间")}
+            value={new Date(node.createdAt).toLocaleString(locale)}
           />
           <Attribute
-            name="Key expiry"
-            value={!isNoExpiry(node.expiry) ? new Date(node.expiry!).toLocaleString() : "Never"}
+            name={t("Last seen", "最近在线")}
+            value={
+              node.online
+                ? t("Connected", "已连接")
+                : new Date(node.lastSeen).toLocaleString(locale)
+            }
+          />
+          <Attribute
+            name={t("Key expiry", "密钥到期时间")}
+            value={
+              !isNoExpiry(node.expiry)
+                ? new Date(node.expiry!).toLocaleString(locale)
+                : t("Never", "永不")
+            }
           />
           <Attribute
             isMono
             name="ID"
-            tooltip="Used to refer to this machine in the Headscale API."
+            tooltip={t(
+              "Used to refer to this machine in the Headscale API.",
+              "Headscale API 使用此标识引用设备。",
+            )}
             value={node.id}
           />
           <Attribute
             isCopyable
             isMono
-            name="Node key"
-            tooltip="Public key which uniquely identifies this machine."
+            name={t("Node key", "节点公钥")}
+            tooltip={t(
+              "Public key which uniquely identifies this machine.",
+              "唯一标识此设备的公钥。",
+            )}
             value={node.nodeKey}
           />
         </SettingList>
       </Section>
-      <Section description="How other machines in your tailnet reach this one." title="Addresses">
+      <Section
+        description={t(
+          "How other machines in your tailnet reach this one.",
+          "网络中的其他设备可通过以下地址访问此设备。",
+        )}
+        title={t("Addresses", "地址")}
+      >
         <SettingList>
           <Attribute
             isCopyable
             isMono
             name="Tailscale IPv4"
-            tooltip="This machine's IPv4 address within your tailnet."
+            tooltip={t(
+              "This machine's IPv4 address within your tailnet.",
+              "此设备在网络中的 IPv4 地址。",
+            )}
             value={getIpv4Address(node.ipAddresses)}
           />
           <Attribute
             isCopyable
             isMono
             name="Tailscale IPv6"
-            tooltip="This machine's IPv6 address within your tailnet. IPv6 works inside the tailnet even if your ISP does not support it."
+            tooltip={t(
+              "This machine's IPv6 address within your tailnet. IPv6 works inside the tailnet even if your ISP does not support it.",
+              "此设备在网络中的 IPv6 地址。即使运营商不支持 IPv6，网络内部仍可使用。",
+            )}
             value={getIpv6Address(node.ipAddresses)}
           />
           <Attribute
             isCopyable
             isMono
-            name="Short domain"
-            tooltip="Machines in your tailnet can reach this one by this name."
+            name={t("Short domain", "短域名")}
+            tooltip={t(
+              "Machines in your tailnet can reach this one by this name.",
+              "网络中其他设备可通过此名称访问此设备。",
+            )}
             value={node.givenName}
           />
           {magic ? (
             <Attribute
               isCopyable
               isMono
-              name="Full domain"
-              tooltip="The fully qualified MagicDNS name for this machine."
+              name={t("Full domain", "完整域名")}
+              tooltip={t(
+                "The fully qualified MagicDNS name for this machine.",
+                "此设备的完整 MagicDNS 域名。",
+              )}
               value={`${node.givenName}.${magic}`}
             />
           ) : undefined}
@@ -282,28 +350,43 @@ export default function Page({
       </Section>
       {stats ? (
         <Section
-          description="What the machine reported about its network. Useful when debugging connections."
-          title="Connectivity"
+          description={t(
+            "What the machine reported about its network. Useful when debugging connections.",
+            "设备上报的网络信息，可用于排查连接故障。",
+          )}
+          title={t("Connectivity", "网络连接")}
         >
           <SettingList>
             {stats.Endpoints ? (
-              <Attribute isMono name="Endpoints" value={stats.Endpoints.join("\n")} />
+              <Attribute isMono name={t("Endpoints", "端点")} value={stats.Endpoints.join("\n")} />
             ) : undefined}
             <Attribute
-              name="Varies"
-              tooltip="Whether the machine is behind a difficult NAT that changes its IP address depending on the destination."
-              value={stats.NetInfo?.MappingVariesByDestIP ? "Yes" : "No"}
+              name={t("Varies", "映射随目标变化")}
+              tooltip={t(
+                "Whether the machine is behind a difficult NAT that changes its IP address depending on the destination.",
+                "设备所在的 NAT 是否会随目标地址改变映射。",
+              )}
+              value={stats.NetInfo?.MappingVariesByDestIP ? t("Yes", "是") : t("No", "否")}
             />
             <Attribute
-              name="Hairpinning"
-              tooltip="Whether the machine needs to traverse NATs with hairpinning."
-              value={stats.NetInfo?.HairPinning ? "Yes" : "No"}
+              name={t("Hairpinning", "NAT 回环")}
+              tooltip={t(
+                "Whether the machine needs to traverse NATs with hairpinning.",
+                "设备是否需要通过 NAT 回环访问。",
+              )}
+              value={stats.NetInfo?.HairPinning ? t("Yes", "是") : t("No", "否")}
             />
-            <Attribute name="IPv6" value={stats.NetInfo?.WorkingIPv6 ? "Yes" : "No"} />
-            <Attribute name="UDP" value={stats.NetInfo?.WorkingUDP ? "Yes" : "No"} />
-            <Attribute name="UPnP" value={stats.NetInfo?.UPnP ? "Yes" : "No"} />
-            <Attribute name="PCP" value={stats.NetInfo?.PCP ? "Yes" : "No"} />
-            <Attribute name="NAT-PMP" value={stats.NetInfo?.PMP ? "Yes" : "No"} />
+            <Attribute
+              name="IPv6"
+              value={stats.NetInfo?.WorkingIPv6 ? t("Yes", "是") : t("No", "否")}
+            />
+            <Attribute
+              name="UDP"
+              value={stats.NetInfo?.WorkingUDP ? t("Yes", "是") : t("No", "否")}
+            />
+            <Attribute name="UPnP" value={stats.NetInfo?.UPnP ? t("Yes", "是") : t("No", "否")} />
+            <Attribute name="PCP" value={stats.NetInfo?.PCP ? t("Yes", "是") : t("No", "否")} />
+            <Attribute name="NAT-PMP" value={stats.NetInfo?.PMP ? t("Yes", "是") : t("No", "否")} />
           </SettingList>
         </Section>
       ) : undefined}

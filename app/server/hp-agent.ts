@@ -8,6 +8,7 @@ import { inArray, notInArray, sql } from "drizzle-orm";
 import { NodeSQLiteDatabase } from "drizzle-orm/node-sqlite";
 
 import { HostInfo, type Machine } from "~/types";
+import type { DerpMap, DerpSnapshot } from "~/utils/derp";
 import log from "~/utils/log";
 
 import { HeadplaneConfig } from "./config/config-schema";
@@ -29,11 +30,14 @@ export interface AgentManager {
   };
   lastUpdated(nodeKeys: string[]): Promise<Record<string, Date>>;
   agentNodeKey(): string | undefined;
+  derp(): DerpSnapshot | undefined;
+  measureDerp(): Promise<"ok" | "busy" | "unavailable" | "failed">;
   triggerSync(): Promise<void>;
   dispose(): Promise<void>;
 }
 
 interface AgentOutput {
+  derp?: DerpMap;
   self: string;
   hosts: Record<string, HostInfo>;
   error?: string;
@@ -423,6 +427,37 @@ export async function createAgentManager(
     return spawnAgent(authKey.key);
   }
 
+  let derp: DerpSnapshot | undefined;
+  let nextProbe = 0;
+
+  async function exchange(child: ChildProcess, command: "netcheck" | "sync") {
+    let line: string;
+    try {
+      line = await withTimeout(
+        new Promise<string>((resolve) => {
+          responseHandler = resolve;
+          child.stdin?.write(command + "\n");
+        }),
+        "The agent didn't answer in time",
+      );
+    } catch (error) {
+      responseHandler = null;
+      pendingResync = true;
+      await stopProcess(child);
+      throw error;
+    }
+
+    return line;
+  }
+
+  function releaseAgent() {
+    isSyncing = false;
+    if (pendingResync && !disposed) {
+      pendingResync = false;
+      void sync();
+    }
+  }
+
   async function sync() {
     if (isSyncing) {
       pendingResync = true;
@@ -434,22 +469,7 @@ export async function createAgentManager(
     try {
       const child = proc?.exitCode === null ? proc : await startProcess();
 
-      let line: string;
-      try {
-        line = await withTimeout(
-          new Promise<string>((resolve) => {
-            responseHandler = resolve;
-            child.stdin?.write("sync\n");
-          }),
-          "The agent didn't answer in time",
-        );
-      } catch (error) {
-        responseHandler = null;
-        pendingResync = true;
-        await stopProcess(child);
-        throw error;
-      }
-
+      const line = await exchange(child, "sync");
       if (!line) {
         // Stopped to re-register, which the queued resync does.
         if (needsAuthKey) {
@@ -536,6 +556,10 @@ export async function createAgentManager(
         );
       }
 
+      // Keep the last active measurement only while its region map is unchanged.
+      if (JSON.stringify(derp?.regions) !== JSON.stringify(output.derp?.regions)) {
+        derp = output.derp;
+      }
       state.syncedAt = new Date();
       state.nodeCount = keys.length;
       state.syncedKeys = keys;
@@ -551,11 +575,7 @@ export async function createAgentManager(
       state.error = message;
       log.error("agent", "Sync failed (%d in a row): %s", consecutiveErrors, message);
     } finally {
-      isSyncing = false;
-      if (pendingResync) {
-        pendingResync = false;
-        void sync();
-      }
+      releaseAgent();
     }
   }
 
@@ -613,6 +633,25 @@ export async function createAgentManager(
       return state.selfKey;
     },
 
+    derp: () => derp,
+    async measureDerp() {
+      if (!proc || disposed || !state.selfKey || !derp?.regions.length) return "unavailable";
+      if (isSyncing || Date.now() < nextProbe) return "busy";
+      // Sync and netcheck share one line-oriented request/response stream.
+      isSyncing = true;
+      nextProbe = Date.now() + 10_000;
+      try {
+        const output = JSON.parse(await exchange(proc, "netcheck")) as AgentOutput;
+        if (!output.derp?.latency || output.self !== state.selfKey) return "failed";
+        derp = { ...output.derp, testedAt: new Date().toISOString() };
+        return "ok";
+      } catch (error) {
+        log.warn("agent", "DERP test failed: %s", String(error));
+        return "failed";
+      } finally {
+        releaseAgent();
+      }
+    },
     async triggerSync() {
       await sync();
     },

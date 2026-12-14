@@ -3,6 +3,7 @@ import { Check, ChevronDown } from "lucide-react";
 
 import Field, { controlClass } from "~/components/field";
 import cn from "~/utils/cn";
+import { useTranslation } from "~/utils/i18n";
 
 export interface SelectItem {
   value: string;
@@ -40,6 +41,7 @@ export default function Select({
   onValueChange,
   name,
 }: SelectProps) {
+  const { t } = useTranslation();
   const selectedItem =
     value !== undefined ? (items.find((i) => i.value === value) ?? null) : undefined;
   const defaultSelectedItem =
@@ -91,7 +93,7 @@ export default function Select({
               )}
             >
               <Combobox.Empty className="text-muted px-3 py-2 text-sm empty:hidden">
-                No results found.
+                {t("No results found.", "没有匹配结果")}
               </Combobox.Empty>
               <Combobox.List>
                 {(item: SelectItem) => (

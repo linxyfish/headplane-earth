@@ -18,6 +18,7 @@ import { Capabilities, Roles } from "~/server/web/roles";
 import type { Role } from "~/server/web/roles";
 import type { Machine, User } from "~/types";
 import { groupsForUser, parsePolicy } from "~/utils/acl-policy";
+import { useTranslation } from "~/utils/i18n";
 import log from "~/utils/log";
 import { toastClientAction } from "~/utils/toast";
 import { getUserDisplayName } from "~/utils/user";
@@ -188,6 +189,7 @@ export const action = userAction;
 export const clientAction = toastClientAction;
 
 export default function Page({ loaderData }: Route.ComponentProps) {
+  const { t } = useTranslation();
   return (
     <>
       <PageHeader
@@ -197,44 +199,52 @@ export default function Page({ loaderData }: Route.ComponentProps) {
         description={
           loaderData.oidc ? (
             <>
-              People who can sign in to Headplane, managed through your{" "}
+              {t(
+                "People who can sign in to Headplane, managed through your",
+                "可登录 Headplane 的用户由",
+              )}{" "}
               <Link external styled to={loaderData.oidc.manageUrl}>
-                OIDC provider
+                {t("OIDC provider", "OIDC 身份提供商")}
               </Link>
-              .
+              {t(".", "管理。")}
             </>
           ) : (
             <>
-              People in your tailnet, managed locally.{" "}
+              {t("People in your tailnet, managed locally.", "在本地管理网络用户。")}{" "}
               <Link external styled to="https://headscale.net/stable/ref/oidc">
-                Set up OIDC
+                {t("Set up OIDC", "设置 OIDC")}
               </Link>
             </>
           )
         }
-        title="Users"
+        title={t("Users", "用户")}
       />
 
       {loaderData.apiError && (
         <Callout className="mb-6" variant="error">
-          {loaderData.apiError}
+          {t(
+            loaderData.apiError,
+            "无法连接到 Headscale API，暂时无法获取 Headscale 用户和设备信息。",
+          )}
         </Callout>
       )}
 
       <section>
-        <h2 className="mb-2 font-semibold">Headplane users</h2>
+        <h2 className="mb-2 font-semibold">{t("Headplane users", "Headplane 用户")}</h2>
         {loaderData.headplaneUsers.length === 0 ? (
-          <p className="text-muted text-sm">No users have signed into Headplane yet.</p>
+          <p className="text-muted text-sm">
+            {t("No users have signed into Headplane yet.", "暂无用户登录过 Headplane。")}
+          </p>
         ) : (
           <Table>
             <thead>
               <tr>
-                <TableHeader>User</TableHeader>
-                <TableHeader>Role</TableHeader>
-                <TableHeader>Last login</TableHeader>
-                <TableHeader>Last seen</TableHeader>
+                <TableHeader>{t("User", "用户")}</TableHeader>
+                <TableHeader>{t("Role", "角色")}</TableHeader>
+                <TableHeader>{t("Last login", "上次登录")}</TableHeader>
+                <TableHeader>{t("Last seen", "最近在线")}</TableHeader>
                 <TableHeader className="w-12">
-                  <span className="sr-only">Actions</span>
+                  <span className="sr-only">{t("Actions", "操作")}</span>
                 </TableHeader>
               </tr>
             </thead>
@@ -258,18 +268,23 @@ export default function Page({ loaderData }: Route.ComponentProps) {
 
       {!loaderData.apiError && loaderData.unlinkedHeadscaleUsers.length > 0 && (
         <section className="mt-10">
-          <h2 className="font-semibold">Unlinked Headscale users</h2>
+          <h2 className="font-semibold">
+            {t("Unlinked Headscale users", "未关联的 Headscale 用户")}
+          </h2>
           <p className="text-muted mb-2 text-sm">
-            These Headscale users have no Headplane account, so Headplane can't manage their access.
+            {t(
+              "These Headscale users have no Headplane account, so Headplane can't manage their access.",
+              "这些用户尚无 Headplane 账号，无法在此管理其访问权限。",
+            )}
           </p>
           <Table>
             <thead>
               <tr>
-                <TableHeader>User</TableHeader>
-                <TableHeader>Created</TableHeader>
-                <TableHeader>Last seen</TableHeader>
+                <TableHeader>{t("User", "用户")}</TableHeader>
+                <TableHeader>{t("Created", "创建时间")}</TableHeader>
+                <TableHeader>{t("Last seen", "最近在线")}</TableHeader>
                 <TableHeader className="w-12">
-                  <span className="sr-only">Actions</span>
+                  <span className="sr-only">{t("Actions", "操作")}</span>
                 </TableHeader>
               </tr>
             </thead>

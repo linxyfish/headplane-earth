@@ -2,6 +2,7 @@ import { Ellipsis } from "lucide-react";
 import { useState } from "react";
 
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "~/components/menu";
+import { useTranslation } from "~/utils/i18n";
 
 import Delete from "../dialogs/delete-user";
 import LinkUser from "../dialogs/link-user";
@@ -33,6 +34,7 @@ export default function UserMenu({
   policyGroups,
   policyHasComments,
 }: MenuProps) {
+  const { t } = useTranslation();
   const [modal, setModal] = useState<Modal>(null);
 
   const isLinked = currentLink !== undefined;
@@ -110,19 +112,21 @@ export default function UserMenu({
             disabled={!isLinked || user.role === "owner"}
             onClick={() => setModal("reassign")}
           >
-            Change role
+            {t("Change role", "更改角色")}
           </MenuItem>
           <MenuItem onClick={() => setModal("link")}>
-            {isLinked ? "Change linked user" : "Link Headscale user"}
+            {isLinked
+              ? t("Change linked user", "更改关联用户")
+              : t("Link Headscale user", "关联 Headscale 用户")}
           </MenuItem>
           {canEditGroups && user.linkedHeadscaleUser && (
-            <MenuItem onClick={() => setModal("groups")}>Edit groups</MenuItem>
+            <MenuItem onClick={() => setModal("groups")}>{t("Edit groups", "编辑用户组")}</MenuItem>
           )}
           {isOwner && !isSelf && (
             <>
               <MenuSeparator />
               <MenuItem variant="danger" onClick={() => setModal("transfer")}>
-                Transfer ownership
+                {t("Transfer ownership", "转移所有权")}
               </MenuItem>
             </>
           )}
@@ -130,7 +134,7 @@ export default function UserMenu({
             <>
               <MenuSeparator />
               <MenuItem variant="danger" onClick={() => setModal("delete")}>
-                Delete
+                {t("Delete", "删除")}
               </MenuItem>
             </>
           )}

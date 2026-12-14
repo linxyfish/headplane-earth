@@ -2,6 +2,7 @@ import { Ellipsis } from "lucide-react";
 import { useState } from "react";
 
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "~/components/menu";
+import { useTranslation } from "~/utils/i18n";
 
 import Delete from "../dialogs/delete-user";
 import Rename from "../dialogs/rename-user";
@@ -23,6 +24,7 @@ export default function HeadscaleUserMenu({
   policyGroups,
   policyHasComments,
 }: HeadscaleUserMenuProps) {
+  const { t } = useTranslation();
   const [modal, setModal] = useState<Modal>(null);
 
   // Headscale-managed OIDC users cannot be renamed via the API.
@@ -68,11 +70,15 @@ export default function HeadscaleUserMenu({
           <Ellipsis className="size-4" />
         </MenuTrigger>
         <MenuContent>
-          {canRename && <MenuItem onClick={() => setModal("rename")}>Rename</MenuItem>}
-          {canEditGroups && <MenuItem onClick={() => setModal("groups")}>Edit groups</MenuItem>}
+          {canRename && (
+            <MenuItem onClick={() => setModal("rename")}>{t("Rename", "重命名")}</MenuItem>
+          )}
+          {canEditGroups && (
+            <MenuItem onClick={() => setModal("groups")}>{t("Edit groups", "编辑用户组")}</MenuItem>
+          )}
           {(canRename || canEditGroups) && <MenuSeparator />}
           <MenuItem variant="danger" onClick={() => setModal("delete")}>
-            Delete
+            {t("Delete", "删除")}
           </MenuItem>
         </MenuContent>
       </Menu>

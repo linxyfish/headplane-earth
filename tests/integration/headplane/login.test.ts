@@ -35,6 +35,27 @@ describe.for(testedVersions())("API key sign-in on Headscale %s", (version) => {
     expect(principal).toMatchObject({ kind: "api_key", apiKey });
   });
 
+  test("password sign-in uses the server key and refuses a valid browser-supplied key", async () => {
+    const password = "correct horse battery staple";
+    const local = await tailnet.headplane({
+      config: { server: { password } },
+    });
+    expect(await signIn(local, { api_key: tailnet.server.apiKey })).toMatchObject({
+      init: { status: 403 },
+    });
+    const response = await signIn(local, { password });
+    if (!(response instanceof Response)) throw new Error("Expected a sign-in redirect");
+    const cookie = response.headers.get("Set-Cookie")!.split(";")[0];
+    const { principal, api } = await local.ctx.apiForRequest(
+      local.request("/machines", { as: cookie }),
+    );
+    expect(principal.kind).toBe("password");
+    const user = await tailnet.user("password-login");
+    expect(await api.users.list({ name: user.name })).toContainEqual(
+      expect.objectContaining({ id: user.id }),
+    );
+  });
+
   test("a key Headscale doesn't know is refused", async () => {
     expect(await signIn(app, { api_key: "not-a-real-key" })).toEqual({
       success: false,

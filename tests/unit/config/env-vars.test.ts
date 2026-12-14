@@ -3,10 +3,49 @@ import { beforeEach, describe, expect, test } from "vitest";
 import { ConfigError } from "~/server/config/error";
 import { loadConfig, loadConfigEnv } from "~/server/config/load";
 
+import { tempFile } from "../../support/temp";
+
 const envVarSnapshot = { ...process.env };
 describe("Configuration environment variable handling", () => {
   beforeEach(() => {
     process.env = { ...envVarSnapshot };
+  });
+
+  test("the local .env supplies the password without exporting it to child processes", async () => {
+    const path = await tempFile(
+      ".env",
+      'PASSWORD="001 # 密码"\nHEADPLANE_HEADSCALE__API_KEY=local-key\n',
+    );
+    const configPath = await tempFile(
+      "config.yaml",
+      "server:\n  cookie_secret: thirtytwo-character-cookiesecret\nheadscale:\n  url: http://localhost:8080\n",
+    );
+    delete process.env.HEADPLANE_PASSWORD;
+    delete process.env.HEADPLANE_SERVER__PASSWORD;
+    delete process.env.HEADPLANE_HEADSCALE__API_KEY;
+    const config = await loadConfig(configPath, path);
+    expect(config.server.password).toBe("001 # 密码");
+    expect(config.headscale.api_key).toBe("local-key");
+    expect(process.env.HEADPLANE_PASSWORD).toBeUndefined();
+    process.env.HEADPLANE_PASSWORD = "explicit password";
+    expect((await loadConfig(configPath, path)).server.password).toBe("explicit password");
+  });
+
+  test("an empty local password fails closed and a generated server key takes priority", async () => {
+    const configPath = await tempFile(
+      "config.yaml",
+      "server:\n  cookie_secret: thirtytwo-character-cookiesecret\nheadscale:\n  url: http://localhost:8080\n  api_key: generated\n",
+    );
+    const path = await tempFile(
+      ".env",
+      "HEADPLANE_PASSWORD=123456\nHEADPLANE_HEADSCALE__API_KEY=other",
+    );
+    const config = await loadConfig(configPath, path);
+    expect(config.server.password).toBe("123456");
+    expect(config.headscale.api_key).toBe("generated");
+    await expect(loadConfig(configPath, await tempFile(".env", "PASSWORD="))).rejects.toThrow(
+      /server.password must be/,
+    );
   });
 
   test("should correctly parse different types from env vars", async () => {
@@ -81,5 +120,19 @@ describe("Configuration environment variable handling", () => {
     expect(config.oidc?.enabled).toBe(false);
     expect(config.oidc?.issuer).toBe("https://accounts.google.com");
     expect(config.oidc?.client_id).toBe("my-client-id");
+  });
+
+  test("HEADPLANE_PASSWORD and HEADPLANE_SERVER__PASSWORD load plain passwords without type coercion", async () => {
+    process.env.HEADPLANE_HEADSCALE__URL = "http://localhost:8080";
+    process.env.HEADPLANE_HEADSCALE__API_KEY = "hs-server-key";
+    process.env.HEADPLANE_SERVER__COOKIE_SECRET = "thirtytwo-character-cookiesecret";
+    process.env.HEADPLANE_PASSWORD = "123456";
+
+    const numeric = await loadConfig("./non-existent-path.yaml");
+    expect(numeric.server.password).toBe("123456");
+
+    process.env.HEADPLANE_SERVER__PASSWORD = "true";
+    const precedence = await loadConfig("./non-existent-path.yaml");
+    expect(precedence.server.password).toBe("true");
   });
 });

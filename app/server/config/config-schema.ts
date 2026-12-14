@@ -9,6 +9,7 @@ import { deprecatedField } from "./utils";
 
 export const pathSupportedKeys = [
   "server.cookie_secret",
+  "server.password",
   "headscale.api_key",
   "oidc.client_secret",
   "oidc.headscale_api_key",
@@ -46,6 +47,7 @@ const serverConfig = type({
   data_path: 'string = "/var/lib/headplane/"',
   info_secret: "string?",
 
+  password: "string?",
   cookie_secret: "(32 <= string <= 32)",
   cookie_secure: "boolean = true",
   cookie_domain: "string.lower?",
@@ -91,6 +93,8 @@ const partialServerConfig = type({
   data_path: "string?",
   info_secret: "string?",
 
+  password: "string?",
+  password_path: "string?",
   cookie_secret: "(32 <= string <= 32)?",
   cookie_secure: "boolean?",
   cookie_domain: "string.lower?",

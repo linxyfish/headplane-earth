@@ -79,3 +79,28 @@ describe("Configuration YAML file loading", () => {
     expect(disabled.integration?.agent?.tailscale_netns).toBe(false);
   });
 });
+
+test("password and server key files are loaded and validated together", async () => {
+  const secret = "my-admin-password";
+  const password_path = await tempFile("password", secret + "\n");
+  const api_key_path = await tempFile("key", "hs-server-key\n");
+  const server = { ...base.server, password_path };
+  const headscale = { ...base.headscale, api_key_path };
+  const config = await loadConfig(await writeConfig({ server, headscale }));
+  expect(config.server.password).toBe(secret);
+  expect(config.headscale.api_key).toBe("hs-server-key");
+  await expect(loadConfig(await writeConfig({ ...base, server }))).rejects.toThrow(
+    /requires headscale.api_key/,
+  );
+  await expect(
+    loadConfig(await writeConfig({ server: { ...server, password: secret }, headscale })),
+  ).rejects.toThrow(/only one/);
+});
+
+test.each(["", "   ", "line1\nline2"])("invalid password %j fails closed", async (password) => {
+  const path = await writeConfig({
+    server: { ...base.server, password },
+    headscale: { ...base.headscale, api_key: "server-key" },
+  });
+  await expect(loadConfig(path)).rejects.toThrow(/server.password must be/);
+});

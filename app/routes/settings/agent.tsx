@@ -17,6 +17,7 @@ import {
 import { nodesResource } from "~/server/headscale/live-store";
 import { Capabilities } from "~/server/web/roles";
 import { getTSVersion } from "~/utils/host-info";
+import { useTranslation } from "~/utils/i18n";
 import { formatTimeDelta } from "~/utils/time";
 
 import type { Route } from "./+types/agent";
@@ -110,29 +111,44 @@ export async function action({ request, context }: Route.ActionArgs) {
 }
 
 export default function Page({ loaderData }: Route.ComponentProps) {
+  const { t, locale } = useTranslation();
   const fetcher = useFetcher<typeof action>();
   const description = (
     <>
-      Syncs each machine's Tailscale version, OS, and connectivity from your tailnet.{" "}
+      {t(
+        "Syncs each machine's Tailscale version, OS, and connectivity from your tailnet.",
+        "同步各设备的 Tailscale 版本、操作系统和网络连接信息。",
+      )}{" "}
       <Link external styled to="https://headplane.net/features/agent">
-        Docs
+        {t("Docs", "文档")}
       </Link>
     </>
   );
 
   if (!loaderData.enabled) {
+    const reasons: Record<string, string> = {
+      "Agent is not enabled in the configuration": "配置中未启用 Agent",
+      "Agent requires headscale.api_key to be configured": "请先配置 headscale.api_key",
+      "Agent requires Headscale 0.28 or newer": "Agent 需要 Headscale 0.28 或更高版本",
+      "Agent failed to initialize (see logs)": "Agent 初始化失败，请查看日志",
+    };
     return (
       <>
-        <PageHeader description={description} isSubpage title="Agent" />
-        <Callout title="The agent is off">{loaderData.reason}.</Callout>
+        <PageHeader description={description} isSubpage title={t("Agent", "Agent")} />
+        <Callout title={t("The agent is off", "Agent 未启用")}>
+          {t(`${loaderData.reason}.`, `${reasons[loaderData.reason] ?? loaderData.reason}。`)}
+        </Callout>
       </>
     );
   }
 
   const { self, missing, machineCount, isHeadscaleDown, hasMachines } = loaderData;
-  const unavailable = <p className="text-muted py-2.5 text-sm">Unavailable</p>;
+  const unavailable = <p className="text-muted py-2.5 text-sm">{t("Unavailable", "不可用")}</p>;
   const isPending = !loaderData.syncedAt && Boolean(loaderData.authUrl);
   const hasError = Boolean(loaderData.error);
+  const startedAgo = loaderData.startedAt
+    ? formatTimeDelta(new Date(loaderData.startedAt), locale)
+    : undefined;
   const intervalMinutes = Math.max(1, Math.round(loaderData.intervalMs / 60_000));
 
   return (
@@ -141,77 +157,91 @@ export default function Page({ loaderData }: Route.ComponentProps) {
         actions={
           <fetcher.Form method="post">
             <Button pending={fetcher.state !== "idle"} type="submit">
-              Sync now
+              {t("Sync now", "立即同步")}
             </Button>
           </fetcher.Form>
         }
         description={description}
         isSubpage
-        title="Agent"
+        title={t("Agent", "Agent")}
       />
       {isPending && loaderData.authUrl && (
-        <Callout className="mb-6" title="Waiting for approval" variant="warning">
-          Headplane tries to approve the agent's tailnet registration automatically. If that doesn't
-          work,{" "}
+        <Callout className="mb-6" title={t("Waiting for approval", "待审批")} variant="warning">
+          {t(
+            "Headplane tries to approve the agent's tailnet registration automatically. If that doesn't work,",
+            "Headplane 会尝试自动批准 Agent 的注册。如未成功，请",
+          )}{" "}
           <Link external styled to={loaderData.authUrl}>
-            approve it here
+            {t("approve it here", "手动批准")}
           </Link>
-          .
+          {t(".", "。")}
         </Callout>
       )}
       {loaderData.error && !isHeadscaleDown && (
-        <Callout className="mb-6" title="Sync failed" variant="error">
+        <Callout className="mb-6" title={t("Sync failed", "同步失败")} variant="error">
           {loaderData.error}
         </Callout>
       )}
-      <Section title="Sync">
+      <Section title={t("Sync", "同步")}>
         <SettingList>
-          <SettingRow label="Status">
+          <SettingRow label={t("Status", "状态")}>
             <span className="flex items-center gap-2">
               <StatusCircle isExpired={hasError} isOnline={!hasError && !isPending} />
               {hasError
-                ? `Failing, ${loaderData.consecutiveErrors} ${loaderData.consecutiveErrors === 1 ? "time" : "times"} in a row`
+                ? t(
+                    `Failing, ${loaderData.consecutiveErrors} ${loaderData.consecutiveErrors === 1 ? "time" : "times"} in a row`,
+                    `已连续失败 ${loaderData.consecutiveErrors} 次`,
+                  )
                 : isPending
-                  ? "Waiting for approval"
-                  : "Healthy"}
+                  ? t("Waiting for approval", "待审批")
+                  : t("Healthy", "正常")}
             </span>
           </SettingRow>
-          <SettingRow label="Last synced">
+          <SettingRow label={t("Last synced", "上次同步")}>
             {loaderData.syncedAt ? (
-              <span suppressHydrationWarning title={new Date(loaderData.syncedAt).toLocaleString()}>
-                {formatTimeDelta(new Date(loaderData.syncedAt))}
+              <span
+                suppressHydrationWarning
+                title={new Date(loaderData.syncedAt).toLocaleString(locale)}
+              >
+                {formatTimeDelta(new Date(loaderData.syncedAt), locale)}
               </span>
             ) : (
-              <span className="text-muted">Never</span>
+              <span className="text-muted">{t("Never", "从未同步")}</span>
             )}
             <span className="text-muted">
               {" "}
-              · every {intervalMinutes} {intervalMinutes === 1 ? "minute" : "minutes"}
+              {t(
+                `· every ${intervalMinutes} ${intervalMinutes === 1 ? "minute" : "minutes"}`,
+                `· 每 ${intervalMinutes} 分钟同步一次`,
+              )}
             </span>
           </SettingRow>
-          <SettingRow label="Process">
+          <SettingRow label={t("Process", "进程")}>
             {loaderData.startedAt ? (
               <span
                 suppressHydrationWarning
-                title={new Date(loaderData.startedAt).toLocaleString()}
+                title={new Date(loaderData.startedAt).toLocaleString(locale)}
               >
-                Started {formatTimeDelta(new Date(loaderData.startedAt))}
+                {t(`Started ${startedAgo}`, `${startedAgo}启动`)}
               </span>
             ) : (
-              <span className="text-muted">Not running</span>
+              <span className="text-muted">{t("Not running", "未运行")}</span>
             )}
           </SettingRow>
         </SettingList>
       </Section>
       <Section
-        description="The node the agent uses to reach the rest of your tailnet."
-        title="Agent machine"
+        description={t(
+          "The node the agent uses to reach the rest of your tailnet.",
+          "Agent 通过此节点访问网络中的其他设备。",
+        )}
+        title={t("Agent machine", "Agent 设备")}
       >
         {!hasMachines ? (
           unavailable
         ) : self ? (
           <SettingList>
-            <SettingRow label="Machine">
+            <SettingRow label={t("Machine", "设备")}>
               <span className="flex items-center gap-2">
                 <StatusCircle isOnline={self.isOnline} />
                 <Link styled to={`/machines/${self.id}`}>
@@ -219,27 +249,34 @@ export default function Page({ loaderData }: Route.ComponentProps) {
                 </Link>
               </span>
             </SettingRow>
-            <SettingRow label="Address">
-              <span className="font-mono text-xs">{self.addresses[0] ?? "None"}</span>
+            <SettingRow label={t("Address", "地址")}>
+              <span className="font-mono text-xs">{self.addresses[0] ?? t("None", "无")}</span>
             </SettingRow>
-            <SettingRow label="Tailscale version">
-              <span className="font-mono text-xs">{self.version ?? "Unknown"}</span>
+            <SettingRow label={t("Tailscale version", "Tailscale 版本")}>
+              <span className="font-mono text-xs">{self.version ?? t("Unknown", "未知")}</span>
             </SettingRow>
           </SettingList>
         ) : (
-          <p className="text-muted py-2.5 text-sm">The agent hasn't joined the tailnet yet.</p>
+          <p className="text-muted py-2.5 text-sm">
+            {t("The agent hasn't joined the tailnet yet.", "Agent 尚未加入网络。")}
+          </p>
         )}
       </Section>
       <Section
-        description="Machines missing from the last sync keep the details from the last time they were seen, usually because they're offline."
-        title="Coverage"
+        description={t(
+          "Machines missing from the last sync keep the details from the last time they were seen, usually because they're offline.",
+          "上次同步未发现的设备会保留最近一次的详情，通常是因为设备离线。",
+        )}
+        title={t("Coverage", "同步覆盖率")}
       >
         {!hasMachines ? (
           unavailable
         ) : (
           <p className="py-2.5 text-sm">
-            {machineCount - missing.length} of {machineCount}{" "}
-            {machineCount === 1 ? "machine" : "machines"} in the last sync
+            {t(
+              `${machineCount - missing.length} of ${machineCount} ${machineCount === 1 ? "machine" : "machines"} in the last sync`,
+              `上次同步了 ${machineCount - missing.length} 台设备，共 ${machineCount} 台。`,
+            )}
           </p>
         )}
         {missing.length > 0 && (
@@ -249,8 +286,11 @@ export default function Page({ loaderData }: Route.ComponentProps) {
                 action={
                   <span className="text-muted text-sm whitespace-nowrap" suppressHydrationWarning>
                     {node.updatedAt
-                      ? `Details from ${formatTimeDelta(new Date(node.updatedAt))}`
-                      : "No details yet"}
+                      ? t(
+                          `Details from ${formatTimeDelta(new Date(node.updatedAt), locale)}`,
+                          `详情更新于${formatTimeDelta(new Date(node.updatedAt), locale)}`,
+                        )
+                      : t("No details yet", "暂无详情")}
                   </span>
                 }
                 key={node.id}

@@ -41,6 +41,15 @@ server:
   # This may not work as expected if not using a reverse proxy.
   # cookie_domain: ""
 
+  # Replace API key sign-in with a shared administrator password. Prefer
+  # setting HEADPLANE_PASSWORD (or HEADPLANE_SERVER__PASSWORD) in the
+  # environment alongside headscale.api_key (or HEADPLANE_HEADSCALE__API_KEY).
+  # For local use, set PASSWORD in .env in the working directory. Explicit
+  # configuration takes priority. Leave all password settings unset for API key sign-in.
+  # See https://headplane.net/features/password-auth
+  # password: ""
+  # password_path: "/run/secrets/headplane_password"
+
   # Optional proxy authentication mode. When enabled, Headplane trusts identity
   # headers from requests that come directly from one of `allowed_cidrs` and
   # uses `headscale.api_key` for Headscale API access.
@@ -145,10 +154,11 @@ headscale:
   config_path: "/etc/headscale/config.yaml"
 
   # The API key used by Headplane for server-side operations.
-  # This is required for OIDC authentication, proxy authentication, and the
+  # This is required for password, OIDC, proxy and JWT authentication, and the
   # Headplane agent.
   # Generate one with: headscale apikeys create
   # api_key: "<your-api-key>"
+  # api_key_path: "/run/secrets/headscale_api_key" # Use instead of api_key.
 
   # If you are using `dns.extra_records_path` in your Headscale
   # configuration, Headplane will read that path automatically. Set

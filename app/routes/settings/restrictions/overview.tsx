@@ -6,6 +6,7 @@ import PageError from "~/components/page-error";
 import PageHeader from "~/components/page-header";
 import { authContext, headscaleConfigContext, integrationContext } from "~/server/context";
 import { Capabilities } from "~/server/web/roles";
+import { useTranslation } from "~/utils/i18n";
 import { toastClientAction } from "~/utils/toast";
 
 import type { Route } from "./+types/overview";
@@ -43,6 +44,7 @@ export const clientAction = toastClientAction;
 export default function Page({
   loaderData: { access, writable, isAutoApplied, settings },
 }: Route.ComponentProps) {
+  const { t } = useTranslation();
   const isDisabled = !writable || !access;
 
   return (
@@ -51,29 +53,40 @@ export default function Page({
         isSubpage
         description={
           <>
-            Limit who can sign in through OIDC. Headscale and Headplane both enforce these.{" "}
+            {t(
+              "Limit who can sign in through OIDC. Headscale and Headplane both enforce these.",
+              "限制通过 OIDC 登录的用户。Headscale 和 Headplane 都会执行这些限制。",
+            )}{" "}
             <Link external styled to="https://headscale.net/stable/ref/oidc/#basic-configuration">
-              Docs
+              {t("Docs", "文档")}
             </Link>
           </>
         }
-        title="Sign-in restrictions"
+        title={t("Sign-in restrictions", "登录限制")}
       />
       {isDisabled && (
         <Callout className="mb-6">
           {access
-            ? "The Headscale configuration is read-only, so restrictions can't be changed here."
-            : "Your permissions don't allow changes to sign-in restrictions."}
+            ? t(
+                "The Headscale configuration is read-only, so restrictions can't be changed here.",
+                "Headscale 配置为只读，无法在此修改限制。",
+              )
+            : t(
+                "Your permissions don't allow changes to sign-in restrictions.",
+                "没有修改登录限制的权限。",
+              )}
         </Callout>
       )}
       {!isDisabled && !isAutoApplied && (
         <Callout className="mb-6" variant="warning">
-          Changes are saved to the Headscale configuration but only take effect once Headscale
-          restarts. Set up an{" "}
+          {t(
+            "Changes are saved to the Headscale configuration but only take effect once Headscale restarts. Set up an",
+            "更改会写入 Headscale 配置，重启 Headscale 后生效。配置",
+          )}{" "}
           <Link external styled to="https://headplane.net/configuration/integrations">
-            integration
+            {t("integration", "平台集成")}
           </Link>{" "}
-          to restart it automatically.
+          {t("to restart it automatically.", "后可自动重启。")}
         </Callout>
       )}
       <RestrictionSection isDisabled={isDisabled} type="domain" values={settings.domains} />

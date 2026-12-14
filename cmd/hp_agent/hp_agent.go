@@ -15,6 +15,7 @@ import (
 )
 
 type output struct {
+	DERP  *tsnet.DERPInfo            `json:"derp,omitempty"`
 	Self  string                     `json:"self"`
 	Hosts map[string]json.RawMessage `json:"hosts"`
 }
@@ -65,8 +66,22 @@ func main() {
 		os.Exit(0)
 	}()
 
-	// Each line on stdin triggers a sync. The line content is ignored.
+	// Requests are serialized so each command produces exactly one response.
 	for scanner.Scan() {
+		measure := scanner.Text() == "netcheck"
+		derp, err := agent.DERP(context.Background(), measure)
+		if measure {
+			if err != nil {
+				enc.Encode(errorOutput{Error: err.Error()})
+			} else {
+				enc.Encode(output{Self: agent.ID, DERP: derp})
+			}
+			continue
+		}
+		if err != nil {
+			log.Debug("DERP map unavailable: %s", err)
+		}
+
 		hosts, err := agent.FetchAllHostInfo(context.Background())
 		if err != nil {
 			enc.Encode(errorOutput{Error: err.Error()})
@@ -76,6 +91,7 @@ func main() {
 		enc.Encode(output{
 			Self:  agent.ID,
 			Hosts: hosts,
+			DERP:  derp,
 		})
 	}
 }

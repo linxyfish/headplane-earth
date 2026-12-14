@@ -3,6 +3,7 @@ import Chip from "~/components/chip";
 import { TableCell } from "~/components/table";
 import type { Role } from "~/server/web/roles";
 import cn from "~/utils/cn";
+import { useTranslation } from "~/utils/i18n";
 import { formatTimeDelta } from "~/utils/time";
 
 import type { HeadplaneUserData } from "../overview";
@@ -28,6 +29,8 @@ export default function HeadplaneUserRow({
   policyGroups,
   policyHasComments,
 }: HeadplaneUserRowProps) {
+  const { t, locale } = useTranslation();
+  const roleName = useRoleName(user.role);
   const displayName = user.linkedHeadscaleUser?.displayName || user.name || user.email || user.sub;
   const displayUsername =
     user.linkedHeadscaleUser?.displayName &&
@@ -51,21 +54,19 @@ export default function HeadplaneUserRow({
                   {group}
                 </span>
               ))}
-              {!user.headscaleUserId && <Chip text="Not linked" variant="warn" />}
+              {!user.headscaleUserId && <Chip text={t("Not linked", "未关联")} variant="warn" />}
             </div>
           </div>
         </div>
       </TableCell>
-      <TableCell className={cn(user.role === "member" && "text-muted")}>
-        {mapRoleToName(user.role)}
-      </TableCell>
+      <TableCell className={cn(user.role === "member" && "text-muted")}>{roleName}</TableCell>
       <TableCell className="text-muted whitespace-nowrap">
         {user.lastLoginAt ? (
-          <span suppressHydrationWarning title={new Date(user.lastLoginAt).toLocaleString()}>
-            {formatTimeDelta(new Date(user.lastLoginAt))}
+          <span suppressHydrationWarning title={new Date(user.lastLoginAt).toLocaleString(locale)}>
+            {formatTimeDelta(new Date(user.lastLoginAt), locale)}
           </span>
         ) : (
-          "Never"
+          t("Never", "从未登录")
         )}
       </TableCell>
       <TableCell className="whitespace-nowrap">
@@ -87,23 +88,24 @@ export default function HeadplaneUserRow({
   );
 }
 
-function mapRoleToName(role: Role) {
+function useRoleName(role: Role) {
+  const { t } = useTranslation();
   switch (role) {
     case "owner":
-      return "Owner";
+      return t("Owner", "所有者");
     case "admin":
-      return "Admin";
+      return t("Admin", "管理员");
     case "network_admin":
-      return "Network Admin";
+      return t("Network Admin", "网络管理员");
     case "it_admin":
-      return "IT Admin";
+      return t("IT Admin", "IT 管理员");
     case "auditor":
-      return "Auditor";
+      return t("Auditor", "审计员");
     case "viewer":
-      return "Viewer";
+      return t("Viewer", "查看者");
     case "member":
-      return "Member";
+      return t("Member", "成员");
     default:
-      return "Unknown";
+      return t("Unknown", "未知角色");
   }
 }

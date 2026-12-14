@@ -58,6 +58,7 @@
 
 @layer base {
   html {
+    --hp-probe: #facc15;
     --hp-canvas: #fbfaf9;
     --hp-surface: #ffffff;
     --hp-raised: #ffffff;

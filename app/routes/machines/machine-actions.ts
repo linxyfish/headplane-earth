@@ -2,6 +2,7 @@ import { redirect } from "react-router";
 import * as v from "valibot";
 
 import {
+  agentsContext,
   authContext,
   headscaleContext,
   headscaleLiveStoreContext,
@@ -44,6 +45,7 @@ export const machineAction = createAction({
     }
 
     return {
+      agents: context.get(agentsContext),
       principal,
       api,
       capabilities,
@@ -52,6 +54,18 @@ export const machineAction = createAction({
     };
   },
   intents: {
+    netcheck: {
+      capability: Capabilities.write_machines,
+      fields: {},
+      async handler(_, { agents }) {
+        if (agents.state !== "enabled") throw new ActionError("Agent unavailable");
+        const status = await agents.value.measureDerp();
+        if (status === "busy") throw new ActionError("Agent busy", 429);
+        if (status === "unavailable") throw new ActionError("Agent unavailable");
+        if (status === "failed") throw new ActionError("No DERP response", 503);
+        return ok();
+      },
+    },
     register: {
       capability: Capabilities.write_machines,
       fields: {

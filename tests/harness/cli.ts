@@ -97,7 +97,9 @@ Exec         docker exec ${tailnet.server.container.getId().slice(0, 12)} headsc
 if (values.headplane) {
   headplane = startHeadplane(configPath, Number(values.port));
 
-  console.log(`Headplane    http://127.0.0.1:${values.port}/admin (sign in with the API key)\n`);
+  console.log(
+    `Headplane    http://127.0.0.1:${values.port}/admin (use the configured password or, if unset, the API key)\n`,
+  );
 } else {
   console.log(`Run Headplane against it with:
   HEADPLANE_CONFIG_PATH=${configPath} pnpm exec react-router dev --port ${values.port}

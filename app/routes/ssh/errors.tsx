@@ -2,6 +2,7 @@ import { Link as RouterLink } from "react-router";
 
 import Button from "~/components/button";
 import Shell from "~/routes/auth/login/shell";
+import { useTranslation } from "~/utils/i18n";
 
 export const sshErrors = {
   wasm_missing: {
@@ -57,19 +58,46 @@ export function isSSHError(error: unknown): error is SSHErrorProps {
 
 export const SSH_DOCS_URL = "https://headplane.net/features/ssh";
 
+const sshTitles: Record<string, string> = {
+  "Browser SSH isn't available": "浏览器 SSH 不可用",
+  "Browser SSH needs the agent": "浏览器 SSH 需要启用 Agent",
+  "Browser SSH needs SSO": "浏览器 SSH 需要单点登录",
+  "Machine not found": "未找到设备",
+  "Your account isn't linked": "账号尚未关联",
+};
+
+const sshMessages: Record<string, string> = {
+  "This build of Headplane doesn't include browser SSH.":
+    "当前构建的 Headplane 未包含浏览器 SSH 模块。",
+  "Turn on the Headplane agent to use browser SSH.":
+    "请先启用 Headplane Agent 才能使用浏览器 SSH。",
+  "Sign in with SSO to use browser SSH. API key sessions don't have a Headscale user.":
+    "请使用单点登录来使用浏览器 SSH。管理员密码或 API 密钥会话没有对应的 Headscale 用户。",
+  "Browser SSH connects as your Headscale user. Ask an administrator to link your account to one.":
+    "浏览器 SSH 需要以对应的 Headscale 用户身份连接，请联系管理员关联账号。",
+};
+
 export function SSHError({ title, message, anchor }: SSHErrorProps) {
+  const { t } = useTranslation();
+  const displayTitle = t(title, sshTitles[title] ?? title);
+  const notFound = /^There's no machine named (.+). It may have been renamed or removed.$/.exec(
+    message,
+  );
+  const displayMessage = notFound
+    ? t(message, `未找到名为 ${notFound[1]} 的设备，可能已被重命名或移除。`)
+    : t(message, sshMessages[message] ?? message);
   return (
-    <Shell description={message} title={title}>
+    <Shell description={displayMessage} title={displayTitle}>
       <div className="flex flex-wrap items-center gap-3">
         <Button
           nativeButton={false}
           render={<a href={`${SSH_DOCS_URL}${anchor}`} rel="noreferrer" target="_blank" />}
           variant="primary"
         >
-          Read the docs
+          {t("Read the docs", "查看文档")}
         </Button>
         <Button nativeButton={false} render={<RouterLink reloadDocument to="/" />}>
-          Go to Headplane
+          {t("Go to Headplane", "返回 Headplane")}
         </Button>
       </div>
     </Shell>

@@ -1,12 +1,28 @@
-import { redirect } from "react-router";
+import { data, redirect } from "react-router";
 
 import { appConfigContext, authContext, headscaleContext, oidcContext } from "~/server/context";
 import { headscaleErrorMessage, isDataWithApiError } from "~/server/headscale/api/error-client";
+import { ActionError } from "~/server/web/actions";
 import log from "~/utils/log";
 
 import type { Route } from "./+types/page";
 
-export async function loginAction({ request, context }: Route.LoaderArgs) {
+export async function loginAction(args: Route.ActionArgs) {
+  try {
+    return await signIn(args);
+  } catch (error) {
+    if (!(error instanceof ActionError)) throw error;
+    return data(
+      { success: false, message: error.message },
+      {
+        status: error.status,
+        headers: error.status === 429 ? { "Retry-After": "60" } : undefined,
+      },
+    );
+  }
+}
+
+async function signIn({ request, context }: Route.ActionArgs) {
   const auth = context.get(authContext);
   const headscale = context.get(headscaleContext);
 
@@ -16,6 +32,9 @@ export async function loginAction({ request, context }: Route.LoaderArgs) {
   if (config.oidc?.disable_api_key_login && oidc.state === "enabled") {
     const discovery = await oidc.value.discover();
     if (discovery.ok) {
+      if (config.server.password !== undefined) {
+        throw new ActionError("Signing in with a password is turned off. Continue with SSO.", 403);
+      }
       return {
         success: false,
         message: "Signing in with an API key is turned off. Continue with SSO.",
@@ -24,6 +43,25 @@ export async function loginAction({ request, context }: Route.LoaderArgs) {
   }
 
   const formData = await request.formData();
+  if (config.server.password !== undefined) {
+    if (formData.has("api_key")) {
+      throw new ActionError("Signing in with an API key is turned off. Enter a password.", 403);
+    }
+    const passwords = formData.getAll("password");
+    const password = passwords[0];
+    if (passwords.length !== 1 || typeof password !== "string" || !password) {
+      throw new ActionError("Enter a password.");
+    }
+    const result = await auth.signInWithPassword(request, password);
+    if (!result.ok) {
+      if (result.error === "rate_limited") {
+        throw new ActionError("Too many sign-in attempts. Try again in a minute.", 429);
+      }
+      throw new ActionError("Incorrect password.", 401);
+    }
+    return redirect("/machines", { headers: { "Set-Cookie": result.value } });
+  }
+
   const apiKey = formData.has("api_key") ? String(formData.get("api_key")).trim() : undefined;
 
   if (apiKey === undefined) {

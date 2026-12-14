@@ -1,3 +1,13 @@
 {
-  "pages": ["users-roles", "sso", "proxy-auth", "jwt-auth", "acls", "agent", "ssh"]
+  "pages": [
+    "users-roles",
+    "sso",
+    "password-auth",
+    "proxy-auth",
+    "jwt-auth",
+    "acls",
+    "agent",
+    "derp",
+    "ssh"
+  ]
 }

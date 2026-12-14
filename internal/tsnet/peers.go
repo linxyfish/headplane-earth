@@ -80,6 +80,18 @@ func (s *TSAgent) FetchAllHostInfo(ctx context.Context) (map[string]json.RawMess
 			}
 			merged["Endpoints"] = endpoints
 			merged["HomeDERP"] = whois.Node.HomeDERP
+			// Relay is the home region even when the path to this peer is direct.
+			merged["RelayCode"] = peer.Relay
+			if peer.Active && peer != stat.Self {
+				switch {
+				case peer.CurAddr != "":
+					merged["AgentPath"] = "direct"
+				case peer.PeerRelay != "":
+					merged["AgentPath"] = "peer"
+				case peer.Relay != "":
+					merged["AgentPath"] = "derp"
+				}
+			}
 
 			data, err := json.Marshal(merged)
 			if err != nil {

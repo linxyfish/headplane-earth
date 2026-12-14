@@ -75,7 +75,7 @@ describe("JWT-authenticated principals", () => {
     const principal = await auth.require(requestWith(await signAssertion()));
 
     expect(principal.kind).toBe("jwt");
-    if (principal.kind === "api_key") return;
+    if (!isUserPrincipal(principal)) throw new Error("Expected a user principal");
 
     expect(principal.user.subject).toBe(`jwt:${ISSUER}:accounts.google.com:1155`);
     expect(principal.profile.email).toBe("ada@example.com");
@@ -93,7 +93,7 @@ describe("JWT-authenticated principals", () => {
 
   test("firstJwtUser_becomesOwner", async () => {
     const principal = await auth.require(requestWith(await signAssertion()));
-    if (principal.kind === "api_key") return;
+    if (!isUserPrincipal(principal)) throw new Error("Expected a user principal");
 
     expect(principal.user.role).toBe("owner");
   });
@@ -108,7 +108,7 @@ describe("JWT-authenticated principals", () => {
       ),
     );
 
-    if (second.kind === "api_key") return;
+    if (!isUserPrincipal(second)) throw new Error("Expected a user principal");
     expect(second.user.role).toBe("auditor");
   });
 });

@@ -1,10 +1,12 @@
 import { access, constants, readFile } from "node:fs/promises";
+import { parseEnv } from "node:util";
 
 import { type } from "arktype";
 import { load } from "js-yaml";
 
 import log from "~/utils/log";
 
+import { isValidPassword } from "../web/password";
 import {
   headplaneConfig,
   PartialHeadplaneConfig,
@@ -12,6 +14,27 @@ import {
   pathSupportedKeys,
 } from "./config-schema";
 import { ConfigError } from "./error";
+
+// Read only the login settings. Never copy local secrets into process.env or
+// take an unrelated PASSWORD variable from the parent shell.
+async function localCredentials(path: string): Promise<PartialHeadplaneConfig> {
+  let text: string;
+  try {
+    text = await readFile(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+    throw ConfigError.from("INVALID_REQUIRED_FIELDS", {
+      messages: ["Cannot read the local environment file."],
+    });
+  }
+  const vars = parseEnv(text);
+  const password = vars.HEADPLANE_SERVER__PASSWORD ?? vars.HEADPLANE_PASSWORD ?? vars.PASSWORD;
+  const apiKey = vars.HEADPLANE_HEADSCALE__API_KEY;
+  return {
+    ...(password !== undefined && { server: { password } }),
+    ...(apiKey !== undefined && { headscale: { api_key: apiKey } }),
+  };
+}
 
 /**
  * Main entrypoint that attempts to load and merge configuration from both
@@ -24,10 +47,16 @@ import { ConfigError } from "./error";
  * entries.
  *
  * @param configPathOverride Used for testing to override the config file path
+ * @param envFilePath Local credentials file. Explicit test configs are isolated from the working directory.
  * @returns @ref{HeadplaneConfig} The fully validated configuration
  * @throws {Error} If there are validation errors in the final configuration
  */
-export async function loadConfig(configPathOverride?: string) {
+export async function loadConfig(
+  configPathOverride?: string,
+  envFilePath = configPathOverride === undefined
+    ? (process.env.HEADPLANE_ENV_FILE ?? ".env")
+    : undefined,
+) {
   const configPath =
     configPathOverride != null
       ? configPathOverride
@@ -39,13 +68,30 @@ export async function loadConfig(configPathOverride?: string) {
   const envConfig = await loadConfigEnv();
 
   const combinedConfig = deepMerge(fileConfig, envConfig);
+  // Resolve explicit secrets first, including the harness's per-tailnet API key.
   await loadConfigKeyPaths(combinedConfig);
+  const local = envFilePath ? await localCredentials(envFilePath) : {};
+  const resolved = deepMerge(local, combinedConfig);
 
-  const finalConfig = headplaneConfig(combinedConfig);
+  const finalConfig = headplaneConfig(resolved);
   if (finalConfig instanceof type.errors) {
     throw ConfigError.from("INVALID_REQUIRED_FIELDS", {
       messages: finalConfig.map((e) => e.toString()),
     });
+  }
+
+  // Never echo the password value in configuration validation errors.
+  if (finalConfig.server.password !== undefined) {
+    const messages: string[] = [];
+    if (!isValidPassword(finalConfig.server.password)) {
+      messages.push(
+        "server.password must be a non-empty single-line string (at most 1024 UTF-8 bytes).",
+      );
+    }
+    if (!finalConfig.headscale.api_key?.trim()) {
+      messages.push("server.password requires headscale.api_key.");
+    }
+    if (messages.length) throw ConfigError.from("INVALID_REQUIRED_FIELDS", { messages });
   }
 
   return finalConfig;
@@ -96,7 +142,7 @@ export async function loadConfigEnv() {
     );
     log.warn(
       "config",
-      "Environment variables are always loaded and `.env` files are no longer supported",
+      "Environment variables are always loaded. Local .env files supply login credentials only.",
     );
   }
 
@@ -106,8 +152,17 @@ export async function loadConfigEnv() {
       continue;
     }
 
-    const parsedValue = parseEnvValue(value);
+    if (key === "HEADPLANE_PASSWORD") {
+      // Shorthand alias for server.password; HEADPLANE_SERVER__PASSWORD wins if both are set.
+      if (process.env.HEADPLANE_SERVER__PASSWORD == null) {
+        deepSet(rawConfig, ["server", "password"], value);
+      }
+      continue;
+    }
+
     const configKey = key.slice("HEADPLANE_".length).toLowerCase();
+    // Preserve raw string values for passwords so numeric/boolean passwords aren't coerced.
+    const parsedValue = configKey === "server__password" ? value : parseEnvValue(value);
     deepSet(rawConfig, configKey.split("__"), parsedValue);
   }
 

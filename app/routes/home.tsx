@@ -20,6 +20,7 @@ import { usersResource } from "~/server/headscale/live-store";
 import { isUserPrincipal } from "~/server/web/auth";
 import { autoLink } from "~/server/web/link";
 import { Capabilities } from "~/server/web/roles";
+import { useTranslation } from "~/utils/i18n";
 
 import type { Route } from "./+types/home";
 import Shell, { SignedIn } from "./auth/login/shell";
@@ -96,16 +97,20 @@ const downloads = [
 ];
 
 export default function Home({ loaderData }: Route.ComponentProps) {
+  const { t } = useTranslation();
   const { email, server } = loaderData;
 
   return (
     <Shell
-      description="You don't have access to the dashboard, but your devices can still join the network."
+      description={t(
+        "You don't have access to the dashboard, but your devices can still join the network.",
+        "当前账号无权访问控制台，仍可将设备接入网络。",
+      )}
       isWide
-      title="Connect your devices"
+      title={t("Connect your devices", "连接设备")}
     >
       <ol className="flex flex-col gap-6">
-        <Step number={1} title="Install Tailscale">
+        <Step number={1} title={t("Install Tailscale", "安装 Tailscale")}>
           <div className="flex flex-wrap gap-2">
             {downloads.map((d) => (
               <Button
@@ -120,23 +125,26 @@ export default function Home({ loaderData }: Route.ComponentProps) {
             ))}
           </div>
           <p className="text-muted mt-4 mb-2 text-sm">
-            On Linux, use the install script (
+            {t("On Linux, use the install script (", "在 Linux 上使用安装脚本（")}
             <Link
               external
               styled
               to="https://github.com/tailscale/tailscale/blob/main/scripts/installer.sh"
             >
-              source
+              {t("source", "源代码")}
             </Link>
             ):
           </p>
           <CodeBlock>curl -fsSL https://tailscale.com/install.sh | sh</CodeBlock>
         </Step>
-        <Step number={2} title="Sign in to this network">
+        <Step number={2} title={t("Sign in to this network", "登录此网络")}>
           <CodeBlock>{`tailscale up --login-server=${server}`}</CodeBlock>
           <p className="text-muted mt-2 text-sm">
-            Then open the link it prints. In the desktop and mobile apps, set a custom coordination
-            server to <span className="text-fg break-all">{server}</span> instead.
+            {t(
+              "Then open the link it prints. In the desktop and mobile apps, set a custom coordination server to",
+              "打开命令输出的链接。使用桌面或移动客户端时，请将自定义协调服务器设为",
+            )}{" "}
+            <span className="text-fg break-all">{server}</span> {t("instead.", "。")}
           </p>
         </Step>
       </ol>
@@ -173,17 +181,22 @@ interface LinkStatusProps {
 }
 
 function LinkStatus({ hasHeadscaleSso, isLinked, linkedName }: LinkStatusProps) {
+  const { t } = useTranslation();
   if (isLinked) {
     return (
       <Status icon={<Check className="text-ok size-4" />}>
         {linkedName ? (
           <>
-            Linked as <span className="font-medium">{linkedName}</span>
+            {t("Linked as", "已关联为")} <span className="font-medium">{linkedName}</span>
           </>
         ) : (
-          "Your account is linked"
+          t("Your account is linked", "账号已关联")
         )}
-        {hasHeadscaleSso === false && <Detail>An administrator approves each new device.</Detail>}
+        {hasHeadscaleSso === false && (
+          <Detail>
+            {t("An administrator approves each new device.", "新增设备需管理员审批。")}
+          </Detail>
+        )}
       </Status>
     );
   }
@@ -198,10 +211,12 @@ function LinkStatus({ hasHeadscaleSso, isLinked, linkedName }: LinkStatusProps) 
           </span>
         }
       >
-        Waiting for your first device…
+        {t("Waiting for your first device…", "等待第一台设备接入…")}
         <Detail>
-          Your account links once a device signs in with single sign-on. Not linking? Ask an
-          administrator.
+          {t(
+            "Your account links once a device signs in with single sign-on. Not linking? Ask an administrator.",
+            "设备首次通过单点登录接入后会自动关联账号。若未关联，请联系管理员。",
+          )}
         </Detail>
       </Status>
     );
@@ -209,8 +224,10 @@ function LinkStatus({ hasHeadscaleSso, isLinked, linkedName }: LinkStatusProps) 
 
   return (
     <Status icon={<TriangleAlert className="text-warn size-4" />}>
-      Ask an administrator to link your account
-      {hasHeadscaleSso === false && <Detail>They'll also approve each new device.</Detail>}
+      {t("Ask an administrator to link your account", "请联系管理员关联账号")}
+      {hasHeadscaleSso === false && (
+        <Detail>{t("They'll also approve each new device.", "新增设备也需要管理员审批。")}</Detail>
+      )}
     </Status>
   );
 }

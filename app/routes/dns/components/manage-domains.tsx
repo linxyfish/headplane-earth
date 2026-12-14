@@ -1,6 +1,7 @@
 import ActionDialog from "~/components/action-dialog";
 import Callout from "~/components/callout";
 import Section, { RemoveButton, Row, RowList } from "~/components/section";
+import { useTranslation } from "~/utils/i18n";
 
 import AddDomain from "../dialogs/add-domain";
 import { useReorder } from "./reorder";
@@ -12,14 +13,18 @@ interface Props {
 }
 
 export default function ManageDomains({ searchDomains, isDisabled, magic }: Props) {
+  const { t } = useTranslation();
   const reorder = useReorder("move_domain", "domain");
   const domains = reorder.order(searchDomains);
 
   return (
     <Section
       action={isDisabled ? undefined : <AddDomain />}
-      description="Devices try these suffixes, in order, when resolving a short name. With Magic DNS on, your tailnet domain always comes first."
-      title="Search domains"
+      description={t(
+        "Devices try these suffixes, in order, when resolving a short name. With Magic DNS on, your tailnet domain always comes first.",
+        "解析短名称时，设备会依次尝试这些后缀。启用 MagicDNS 时会优先使用网络域名。",
+      )}
+      title={t("Search domains", "搜索域")}
     >
       {reorder.error && (
         <Callout className="mb-3" variant="error">
@@ -27,7 +32,7 @@ export default function ManageDomains({ searchDomains, isDisabled, magic }: Prop
         </Callout>
       )}
       {!magic && domains.length === 0 ? (
-        <p className="text-muted py-2.5 text-sm">No search domains</p>
+        <p className="text-muted py-2.5 text-sm">{t("No search domains", "暂无搜索域")}</p>
       ) : (
         <RowList>
           {magic && (
@@ -41,12 +46,15 @@ export default function ManageDomains({ searchDomains, isDisabled, magic }: Prop
                 <div className="flex items-center gap-1">
                   {!isDisabled && reorder.controls(domains, index)}
                   <ActionDialog
-                    description="Devices stop trying this suffix on short names."
+                    description={t(
+                      "Devices stop trying this suffix on short names.",
+                      "设备解析短名称时将不再尝试此后缀。",
+                    )}
                     fields={{ domain }}
                     intent="remove_domain"
                     isDestructive
-                    submitLabel="Remove"
-                    title={`Remove search domain ${domain}?`}
+                    submitLabel={t("Remove", "移除")}
+                    title={t(`Remove search domain ${domain}?`, `确定移除搜索域 ${domain}？`)}
                     trigger={<RemoveButton disabled={isDisabled} />}
                   />
                 </div>

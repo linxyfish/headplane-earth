@@ -7,6 +7,7 @@ import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "~/compo
 import type { NodeAccess } from "~/server/web/auth";
 import type { User } from "~/types";
 import cn from "~/utils/cn";
+import { useTranslation } from "~/utils/i18n";
 import { isNoExpiry, type PopulatedNode } from "~/utils/node-info";
 
 import Delete from "../dialogs/delete";
@@ -42,6 +43,7 @@ export default function MachineMenu({
   supportsNodeOwnerChange,
   supportsDisablingKeyExpiry,
 }: MenuProps) {
+  const { t } = useTranslation();
   const [modal, setModal] = useState<Modal>(null);
   const isFull = access === "full";
   const sshUrl = useHref(`/ssh/${node.givenName}`);
@@ -157,7 +159,7 @@ export default function MachineMenu({
         >
           {isFullButton ? (
             <>
-              Manage
+              {t("Manage", "管理")}
               <ChevronDown className="size-3.5" />
             </>
           ) : (
@@ -165,25 +167,36 @@ export default function MachineMenu({
           )}
         </MenuTrigger>
         <MenuContent>
-          <MenuItem onClick={() => setModal("rename")}>Edit machine name</MenuItem>
+          <MenuItem onClick={() => setModal("rename")}>
+            {t("Edit machine name", "编辑设备名称")}
+          </MenuItem>
           {isFull && supportsDisablingKeyExpiry && (
             <MenuItem onClick={() => setModal("key-expiry")}>
-              {isNoExpiry(node.expiry) ? "Enable" : "Disable"} key expiry
+              {isNoExpiry(node.expiry) ? t("Enable", "启用") : t("Disable", "停用")}{" "}
+              {t("key expiry", "密钥过期")}
             </MenuItem>
           )}
-          {isFull && <MenuItem onClick={() => setModal("routes")}>Edit route settings</MenuItem>}
-          {isFull && <MenuItem onClick={() => setModal("tags")}>Edit ACL tags</MenuItem>}
+          {isFull && (
+            <MenuItem onClick={() => setModal("routes")}>
+              {t("Edit route settings", "编辑路由设置")}
+            </MenuItem>
+          )}
+          {isFull && (
+            <MenuItem onClick={() => setModal("tags")}>
+              {t("Edit ACL tags", "编辑 ACL 标签")}
+            </MenuItem>
+          )}
           {isFull && supportsNodeOwnerChange && (
-            <MenuItem onClick={() => setModal("move")}>Change owner</MenuItem>
+            <MenuItem onClick={() => setModal("move")}>{t("Change owner", "更改所有者")}</MenuItem>
           )}
           <MenuSeparator />
           {!isNoExpiry(node.expiry) && (
             <MenuItem variant="danger" disabled={node.expired} onClick={() => setModal("expire")}>
-              Expire
+              {t("Expire", "设为过期")}
             </MenuItem>
           )}
           <MenuItem variant="danger" onClick={() => setModal("remove")}>
-            Remove
+            {t("Remove", "移除")}
           </MenuItem>
         </MenuContent>
       </Menu>

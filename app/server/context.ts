@@ -50,6 +50,7 @@ export async function createAppContext(config: HeadplaneConfig) {
 
   const auth = createAuthService({
     secret: config.server.cookie_secret,
+    password: config.server.password,
     headscaleApiKey,
     jwtAuth: jwtAuth
       ? { service: jwtAuth, defaultRole: config.server.jwt_auth?.default_role }

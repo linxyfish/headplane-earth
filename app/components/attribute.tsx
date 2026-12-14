@@ -3,6 +3,7 @@ import { Check, Copy } from "lucide-react";
 import { SettingRow } from "~/components/section";
 import cn from "~/utils/cn";
 import { copyToClipboard } from "~/utils/copy";
+import { useTranslation } from "~/utils/i18n";
 import toast from "~/utils/toast";
 
 export interface AttributeProps {
@@ -18,6 +19,7 @@ export interface AttributeProps {
 // split on newlines. The copy button has no background or outline because the
 // row clips overflow to truncate, which would cut them off.
 export default function Attribute({ name, value, tooltip, isCopyable, isMono }: AttributeProps) {
+  const { t } = useTranslation();
   const lines = value.split("\n");
   const textClass = isMono ? "font-mono text-xs" : undefined;
 
@@ -33,7 +35,7 @@ export default function Attribute({ name, value, tooltip, isCopyable, isMono }: 
             const svgs = event.currentTarget.querySelectorAll("svg");
             const isCopied = await copyToClipboard(value);
             if (!isCopied) {
-              toast("Copy failed. Please copy the text manually.");
+              toast(t("Copy failed. Please copy the text manually.", "复制失败，请手动复制文本。"));
               return;
             }
 

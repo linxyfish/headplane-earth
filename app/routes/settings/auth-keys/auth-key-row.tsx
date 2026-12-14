@@ -1,6 +1,7 @@
 import Chip from "~/components/chip";
 import { TableCell } from "~/components/table";
 import type { PreAuthKey, User } from "~/types";
+import { useTranslation } from "~/utils/i18n";
 import { formatTimeDelta, formatTimeUntil } from "~/utils/time";
 import { getUserDisplayName } from "~/utils/user";
 
@@ -12,9 +13,11 @@ interface Props {
 }
 
 export default function AuthKeyRow({ authKey, user }: Props) {
+  const { t, locale } = useTranslation();
   const createdAt = new Date(authKey.createdAt);
   const expiration = new Date(authKey.expiration);
   const isPastExpiry = authKey.expired;
+  const expiredAgo = isPastExpiry ? formatTimeDelta(expiration, locale) : undefined;
   const isSpent = authKey.used && !authKey.reusable;
 
   return (
@@ -27,26 +30,40 @@ export default function AuthKeyRow({ authKey, user }: Props) {
               {tag}
             </span>
           ))}
-          <Chip text={authKey.reusable ? "Reusable" : isSpent ? "Used" : "Single use"} />
-          {authKey.ephemeral && <Chip text="Ephemeral" />}
+          <Chip
+            text={
+              authKey.reusable
+                ? t("Reusable", "可重复使用")
+                : isSpent
+                  ? t("Used", "已使用")
+                  : t("Single use", "一次性")
+            }
+          />
+          {authKey.ephemeral && <Chip text={t("Ephemeral", "临时")} />}
         </div>
       </TableCell>
       <TableCell>
-        {user ? getUserDisplayName(user) : <span className="text-muted">Tags only</span>}
+        {user ? (
+          getUserDisplayName(user)
+        ) : (
+          <span className="text-muted">{t("Tags only", "仅标签")}</span>
+        )}
       </TableCell>
       <TableCell
         className={isPastExpiry ? "text-muted whitespace-nowrap" : "whitespace-nowrap"}
         suppressHydrationWarning
-        title={expiration.toLocaleString()}
+        title={expiration.toLocaleString(locale)}
       >
-        {isPastExpiry ? `Expired ${formatTimeDelta(expiration)}` : formatTimeUntil(expiration)}
+        {isPastExpiry
+          ? t(`Expired ${expiredAgo}`, `${expiredAgo}过期`)
+          : formatTimeUntil(expiration, locale)}
       </TableCell>
       <TableCell
         className="text-muted whitespace-nowrap"
         suppressHydrationWarning
-        title={createdAt.toLocaleString()}
+        title={createdAt.toLocaleString(locale)}
       >
-        {formatTimeDelta(createdAt)}
+        {formatTimeDelta(createdAt, locale)}
       </TableCell>
       <TableCell className="py-1.5 text-right align-middle">
         {!isPastExpiry && !isSpent && user && <ExpireAuthKey authKey={authKey} user={user} />}

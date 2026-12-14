@@ -5,6 +5,7 @@ import { useFetcher } from "react-router";
 import Button from "~/components/button";
 import cn from "~/utils/cn";
 import type { ActionResult } from "~/utils/form";
+import { useTranslation } from "~/utils/i18n";
 
 import { type Direction, moveItem } from "../reorder";
 
@@ -16,6 +17,7 @@ type Scope = Record<string, string>;
  * that tell lists apart, such as the split DNS domain.
  */
 export function useReorder(intent: string, field: string) {
+  const { t } = useTranslation();
   const fetcher = useFetcher<ActionResult>();
   const [focusTarget, setFocusTarget] = useState<{ id: string; direction: Direction }>();
   const pending = fetcher.formData;
@@ -64,7 +66,7 @@ export function useReorder(intent: string, field: string) {
         )}
       >
         <Button
-          aria-label={`Move ${item} up`}
+          aria-label={t(`Move ${item} up`, `上移 ${item}`)}
           disabled={isEdge("up")}
           onClick={() => move(item, "up", scope)}
           onFocus={() => setFocusTarget(undefined)}
@@ -75,7 +77,7 @@ export function useReorder(intent: string, field: string) {
           <ArrowUp className="size-4" />
         </Button>
         <Button
-          aria-label={`Move ${item} down`}
+          aria-label={t(`Move ${item} down`, `下移 ${item}`)}
           disabled={isEdge("down")}
           onClick={() => move(item, "down", scope)}
           onFocus={() => setFocusTarget(undefined)}
@@ -93,7 +95,9 @@ export function useReorder(intent: string, field: string) {
     order,
     controls,
     error:
-      fetcher.data?.ok === false ? (fetcher.data.errors.form ?? "Couldn't reorder.") : undefined,
+      fetcher.data?.ok === false
+        ? (fetcher.data.errors.form ?? t("Couldn't reorder.", "无法调整顺序。"))
+        : undefined,
   };
 }
 

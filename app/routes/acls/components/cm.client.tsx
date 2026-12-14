@@ -8,6 +8,7 @@ import { ErrorBoundary } from "react-error-boundary";
 import Button from "~/components/button";
 import { formatPolicy, parsePolicy } from "~/utils/acl-policy";
 import cn from "~/utils/cn";
+import { useTranslation } from "~/utils/i18n";
 
 import { headplaneTheme } from "./theme";
 
@@ -18,13 +19,14 @@ interface EditorProps {
 }
 
 export function Editor(props: EditorProps) {
+  const { t } = useTranslation();
   const isEmpty = props.value.trim().length === 0;
   const parsed = parsePolicy(props.value);
   const status = !parsed.ok
     ? { Icon: CircleX, label: parsed.error, className: "text-bad" }
     : isEmpty
-      ? { Icon: CircleDashed, label: "No policy yet", className: "text-muted" }
-      : { Icon: CircleCheck, label: "Valid HuJSON", className: "text-ok" };
+      ? { Icon: CircleDashed, label: t("No policy yet", "暂无策略"), className: "text-muted" }
+      : { Icon: CircleCheck, label: t("Valid HuJSON", "HuJSON 格式正确"), className: "text-ok" };
 
   return (
     <div className="text-sm">
@@ -32,7 +34,9 @@ export function Editor(props: EditorProps) {
         fallback={
           <div className="flex flex-col items-center gap-2.5 py-8">
             <CircleX />
-            <p className="text-lg font-semibold">Failed to load the editor.</p>
+            <p className="text-lg font-semibold">
+              {t("Failed to load the editor.", "编辑器加载失败。")}
+            </p>
           </div>
         }
       >
@@ -51,7 +55,7 @@ export function Editor(props: EditorProps) {
             type="button"
           >
             <Braces className="size-4" />
-            Format
+            {t("Format", "格式化")}
           </Button>
         </div>
         <CodeMirror
@@ -90,12 +94,13 @@ interface DifferProps {
 }
 
 export function Differ(props: DifferProps) {
+  const { t } = useTranslation();
   return (
     <div className="text-sm">
       {props.left === props.right ? (
         <div className="flex flex-col items-center gap-2.5 py-8">
           <BookCopy />
-          <p className="text-lg font-semibold">No changes</p>
+          <p className="text-lg font-semibold">{t("No changes", "未更改")}</p>
         </div>
       ) : (
         <div className="h-editor">
@@ -103,7 +108,9 @@ export function Differ(props: DifferProps) {
             fallback={
               <div className="flex flex-col items-center gap-2.5 py-8">
                 <CircleX />
-                <p className="text-lg font-semibold">Failed to load the editor.</p>
+                <p className="text-lg font-semibold">
+                  {t("Failed to load the editor.", "编辑器加载失败。")}
+                </p>
               </div>
             }
           >

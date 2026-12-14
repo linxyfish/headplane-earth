@@ -8,6 +8,7 @@ import Input from "~/components/input";
 import Link from "~/components/link";
 import { appConfigContext, authContext, jwtAuthContext, oidcContext } from "~/server/context";
 import type { OidcError, OidcService } from "~/server/oidc/provider";
+import { useTranslation } from "~/utils/i18n";
 import { useLiveData } from "~/utils/live-data";
 import log from "~/utils/log";
 
@@ -63,11 +64,13 @@ export async function loader({ request, context, url }: Route.LoaderArgs) {
   }
 
   const isOidcConnectorEnabled = oidcStatus?.state === "ready";
-  const isApiKeyLoginEnabled = !(isOidcConnectorEnabled && config.oidc?.disable_api_key_login);
+  const showForm = !(isOidcConnectorEnabled && config.oidc?.disable_api_key_login);
+  const passwordEnabled = config.server.password !== undefined;
   const oidcErrorCodes = oidcStatus?.state === "error" ? [oidcStatus.error.code] : [];
 
   return {
-    isApiKeyLoginEnabled,
+    isApiKeyLoginEnabled: showForm && !passwordEnabled,
+    isPasswordLoginEnabled: showForm && passwordEnabled,
     isCookieSecureEnabled: config.server.cookie_secure,
     isOidcConnectorEnabled,
     oidcErrorCodes,
@@ -85,9 +88,29 @@ function logLoginOidcError(context: string, error: OidcError): void {
   }
 }
 
+const loginErrors: Record<string, string> = {
+  "Signing in with an API key is turned off. Continue with SSO.":
+    "已关闭 API 密钥登录，请使用单点登录。",
+  "Signing in with a password is turned off. Continue with SSO.":
+    "已关闭密码登录，请使用单点登录。",
+  "Signing in with an API key is turned off. Enter a password.":
+    "已关闭 API 密钥登录，请输入密码。",
+  "Enter a password.": "请输入密码。",
+  "Incorrect password.": "密码错误。",
+  "Too many sign-in attempts. Try again in a minute.": "登录尝试次数过多，请在一分钟后重试。",
+  "Enter an API key.": "请输入 API 密钥。",
+  "That API key is invalid or has expired.": "API 密钥无效或已过期。",
+  "That API key doesn't exist on this server.": "此服务器上不存在该 API 密钥。",
+  "That API key has no expiration. Create a new one.": "此 API 密钥没有过期时间，请创建新密钥。",
+  "That API key has expired.": "此 API 密钥已过期。",
+  "Couldn't check the API key. See the server logs.": "无法验证 API 密钥，请查看服务器日志。",
+};
+
 export default function Page({ loaderData, actionData }: Route.ComponentProps) {
+  const { t } = useTranslation();
   const {
     isApiKeyLoginEnabled,
+    isPasswordLoginEnabled,
     isCookieSecureEnabled,
     isOidcConnectorEnabled,
     oidcErrorCodes,
@@ -95,6 +118,8 @@ export default function Page({ loaderData, actionData }: Route.ComponentProps) {
     urlState,
   } = loaderData;
 
+  const showForm = isApiKeyLoginEnabled || isPasswordLoginEnabled;
+  const error = actionData?.success === false ? actionData.message : undefined;
   const [showCookieWarning, setShowCookieWarning] = useState(false);
   const [params] = useSearchParams();
   const { pause, resume } = useLiveData();
@@ -136,27 +161,36 @@ export default function Page({ loaderData, actionData }: Route.ComponentProps) {
   }
 
   const notice = jwtAuthRejected ? (
-    <Callout className="mb-6" title="Proxy sign-in failed" variant="error">
-      The assertion from the identity-aware proxy was not accepted. The Headplane log has the
-      reason.
+    <Callout className="mb-6" title={t("Proxy sign-in failed", "代理登录失败")} variant="error">
+      {t(
+        "The assertion from the identity-aware proxy was not accepted. The Headplane log has the reason.",
+        "身份验证代理提供的断言未通过验证，请查看 Headplane 日志了解原因。",
+      )}
     </Callout>
   ) : urlState?.startsWith("error_") ? (
     <OidcErrorNotice code={urlState} />
   ) : oidcErrorCodes.includes("discovery_failed") ? (
-    <OidcDiscoveryFailedNotice />
+    <OidcDiscoveryFailedNotice passwordEnabled={isPasswordLoginEnabled} />
   ) : oidcErrorCodes.length > 0 ? (
     <OidcConfigErrorNotice errors={oidcErrorCodes} />
   ) : showCookieWarning ? (
-    <Callout className="mb-6" title="Sign-in won't work over HTTP" variant="error">
-      Headplane is set to use secure cookies, but this page was loaded over an insecure connection.{" "}
+    <Callout
+      className="mb-6"
+      title={t("Sign-in won't work over HTTP", "无法通过 HTTP 登录")}
+      variant="error"
+    >
+      {t(
+        "Headplane is set to use secure cookies, but this page was loaded over an insecure connection.",
+        "Headplane 已启用安全 Cookie，但此页面通过不安全的连接加载。",
+      )}{" "}
       <Link external styled to="https://headplane.net/troubleshooting#signing-in-does-nothing">
-        Docs
+        {t("Docs", "文档")}
       </Link>
     </Callout>
   ) : undefined;
 
   return (
-    <Shell title="Sign in to Headplane">
+    <Shell title={t("Sign in to Headplane", "登录 Headplane")}>
       {notice}
       {isOidcConnectorEnabled && (
         <>
@@ -166,33 +200,35 @@ export default function Page({ loaderData, actionData }: Route.ComponentProps) {
             render={<RouterLink prefetch="none" reloadDocument to="/oidc/start" />}
             variant="primary"
           >
-            Continue with SSO
+            {t("Continue with SSO", "使用单点登录")}
           </Button>
-          {isApiKeyLoginEnabled && (
+          {showForm && (
             <div className="text-muted my-6 flex items-center gap-3 text-xs">
               <span className="bg-line h-px flex-1" />
-              or
+              {t("or", "或")}
               <span className="bg-line h-px flex-1" />
             </div>
           )}
         </>
       )}
-      {isApiKeyLoginEnabled && (
+      {showForm && (
         <Form className="flex flex-col gap-3" method="POST">
           <Input
             autoComplete="current-password"
-            errorMessage={actionData?.success === false ? actionData.message : undefined}
+            errorMessage={error ? t(error, loginErrors[error] ?? error) : undefined}
             invalid={actionData?.success === false}
-            label="API key"
+            label={isPasswordLoginEnabled ? t("Password", "密码") : t("API key", "API 密钥")}
             labelTooltip={
-              <>
-                Create one by running{" "}
-                <Code className="whitespace-nowrap">headscale apikeys create</Code> on your
-                Headscale server.
-              </>
+              isApiKeyLoginEnabled && (
+                <>
+                  {t("Create one by running", "在 Headscale 服务器上运行")}{" "}
+                  <Code className="whitespace-nowrap">headscale apikeys create</Code>{" "}
+                  {t("on your Headscale server.", "即可创建密钥。")}
+                </>
+              )
             }
-            name="api_key"
-            placeholder="hskey-api-…"
+            name={isPasswordLoginEnabled ? "password" : "api_key"}
+            placeholder={isPasswordLoginEnabled ? undefined : "hskey-api-…"}
             required
             type="password"
           />
@@ -202,7 +238,9 @@ export default function Page({ loaderData, actionData }: Route.ComponentProps) {
             type="submit"
             variant={isOidcConnectorEnabled ? "secondary" : "primary"}
           >
-            Sign in with API key
+            {isPasswordLoginEnabled
+              ? t("Sign in with password", "使用密码登录")
+              : t("Sign in with API key", "使用 API 密钥登录")}
           </Button>
         </Form>
       )}

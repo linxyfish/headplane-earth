@@ -15,6 +15,7 @@ import { isDataUnauthorizedError } from "~/server/headscale/api/error-client";
 import { usersResource } from "~/server/headscale/live-store";
 import { isUserPrincipal } from "~/server/web/auth";
 import { Capabilities } from "~/server/web/roles";
+import { useTranslation } from "~/utils/i18n";
 import log from "~/utils/log";
 
 import type { Route } from "./+types/app";
@@ -60,7 +61,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
           subject: principal.user.subject,
           username: principal.profile.username,
         }
-      : { name: principal.displayName, subject: "api_key" };
+      : { name: principal.displayName, subject: principal.kind };
 
     // MARK: The session should stay valid if Headscale isn't healthy
     const isHealthy = await headscale.health();
@@ -120,6 +121,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
 }
 
 export default function AppLayout({ loaderData }: Route.ComponentProps) {
+  const { t } = useTranslation();
   return (
     <>
       <Header
@@ -132,10 +134,13 @@ export default function AppLayout({ loaderData }: Route.ComponentProps) {
           <Callout
             className="mb-4"
             icon={<CloudOff />}
-            title="Can't reach Headscale"
+            title={t("Can't reach Headscale", "无法连接 Headscale")}
             variant="error"
           >
-            Some data may be out of date, and changes won't save until it's back.
+            {t(
+              "Some data may be out of date, and changes won't save until it's back.",
+              "部分数据可能已过时，服务恢复前无法保存更改。",
+            )}
           </Callout>
         )}
         <Outlet />

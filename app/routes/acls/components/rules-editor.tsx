@@ -4,6 +4,7 @@ import { useState } from "react";
 import Chip from "~/components/chip";
 import List from "~/components/list";
 import type { AclRule, Grant, Policy, SshRule } from "~/utils/acl-policy";
+import { useTranslation } from "~/utils/i18n";
 
 import AclRuleDialog from "../dialogs/acl-rule";
 import AutoApproverDialog, { type ApproverTarget } from "../dialogs/auto-approver";
@@ -37,6 +38,7 @@ export default function RulesEditor({
   sources,
   destinations,
 }: RulesEditorProps) {
+  const { t } = useTranslation();
   const [editing, setEditing] = useState<Editing>(null);
 
   const aclRule =
@@ -192,13 +194,16 @@ export default function RulesEditor({
       ) : null}
 
       <Section
-        description="Rules are evaluated top to bottom. Traffic is denied unless a rule allows it."
+        description={t(
+          "Rules are evaluated top to bottom. Traffic is denied unless a rule allows it.",
+          "规则从上到下匹配，默认拒绝未经允许的流量。",
+        )}
         isDisabled={isDisabled}
         onAdd={() => setEditing({ kind: "acl", index: null })}
-        title="Access rules"
+        title={t("Access rules", "访问规则")}
       >
         {policy.acls.length === 0 ? (
-          <Empty text="No access rules are defined yet." />
+          <Empty text={t("No access rules are defined yet.", "暂无访问规则。")} />
         ) : (
           policy.acls.map((rule, index) => (
             <List.Item
@@ -208,7 +213,7 @@ export default function RulesEditor({
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 {/* An unknown action is shown verbatim, never relabelled. */}
                 <span className="text-xs font-semibold uppercase opacity-60">
-                  {rule.action === "accept" ? "Allow" : rule.action}
+                  {rule.action === "accept" ? t("Allow", "允许") : rule.action}
                 </span>
                 <ChipRow values={rule.src} />
                 <ArrowRight className="h-4 w-4 shrink-0 opacity-60" />
@@ -229,13 +234,16 @@ export default function RulesEditor({
 
       {canEditGrants ? (
         <Section
-          description="Grants allow traffic like access rules, with ports and protocols set separately. Headscale combines them with the access rules."
+          description={t(
+            "Grants allow traffic like access rules, with ports and protocols set separately. Headscale combines them with the access rules.",
+            "授权将端口和协议单独设置，Headscale 会合并授权与访问规则。",
+          )}
           isDisabled={isDisabled}
           onAdd={() => setEditing({ kind: "grant", index: null })}
-          title="Grants"
+          title={t("Grants", "授权")}
         >
           {policy.grants.length === 0 ? (
-            <Empty text="No grants are defined yet." />
+            <Empty text={t("No grants are defined yet.", "暂无授权。")} />
           ) : (
             policy.grants.map((entry, index) => (
               <List.Item
@@ -249,17 +257,17 @@ export default function RulesEditor({
                   <ChipRow values={entry.dst} />
                   {entry.ip.length > 0 ? (
                     <>
-                      <span className="text-xs opacity-60">on</span>
+                      <span className="text-xs opacity-60">{t("on", "端口")}</span>
                       <ChipRow values={entry.ip} />
                     </>
                   ) : null}
                   {entry.via.length > 0 ? (
                     <>
-                      <span className="text-xs opacity-60">via</span>
+                      <span className="text-xs opacity-60">{t("via", "经由")}</span>
                       <ChipRow values={entry.via} />
                     </>
                   ) : null}
-                  {"app" in entry.extra ? <Chip text="app capabilities" /> : null}
+                  {"app" in entry.extra ? <Chip text={t("app capabilities", "应用权限")} /> : null}
                 </div>
                 <RowActions
                   isDisabled={isDisabled}
@@ -275,13 +283,16 @@ export default function RulesEditor({
       ) : null}
 
       <Section
-        description="Control which nodes can be reached over Tailscale SSH and as which local user."
+        description={t(
+          "Control which nodes can be reached over Tailscale SSH and as which local user.",
+          "指定哪些节点允许通过 Tailscale SSH 连接，以及可使用的本地用户。",
+        )}
         isDisabled={isDisabled}
         onAdd={() => setEditing({ kind: "ssh", index: null })}
-        title="SSH rules"
+        title={t("SSH rules", "SSH 规则")}
       >
         {policy.ssh.length === 0 ? (
-          <Empty text="No SSH rules are defined yet." />
+          <Empty text={t("No SSH rules are defined yet.", "暂无 SSH 规则。")} />
         ) : (
           policy.ssh.map((rule, index) => (
             <List.Item
@@ -294,7 +305,7 @@ export default function RulesEditor({
                 <ChipRow values={rule.src} />
                 <ArrowRight className="h-4 w-4 shrink-0 opacity-60" />
                 <ChipRow values={rule.dst} />
-                <span className="text-xs opacity-60">as</span>
+                <span className="text-xs opacity-60">{t("as", "身份")}</span>
                 <ChipRow values={rule.users} />
               </div>
               <RowActions
@@ -310,13 +321,16 @@ export default function RulesEditor({
       </Section>
 
       <Section
-        description="Named IP addresses and CIDR ranges that can be referenced from rules."
+        description={t(
+          "Named IP addresses and CIDR ranges that can be referenced from rules.",
+          "为 IP 地址和 CIDR 网段命名，方便在规则中引用。",
+        )}
         isDisabled={isDisabled}
         onAdd={() => setEditing({ kind: "host", name: null })}
-        title="Hosts"
+        title={t("Hosts", "主机")}
       >
         {hostEntries.length === 0 ? (
-          <Empty text="No hosts are defined yet." />
+          <Empty text={t("No hosts are defined yet.", "暂无主机。")} />
         ) : (
           hostEntries.map(([name, value]) => (
             <List.Item key={name}>
@@ -339,20 +353,23 @@ export default function RulesEditor({
       </Section>
 
       <Section
-        description="Subnet routes and exit nodes advertised by these users, groups or tags are approved automatically."
+        description={t(
+          "Subnet routes and exit nodes advertised by these users, groups or tags are approved automatically.",
+          "自动批准这些用户、组或标签发布的子网路由和出口节点。",
+        )}
         isDisabled={isDisabled}
         onAdd={() => setEditing({ kind: "approver" })}
-        title="Auto approvers"
+        title={t("Auto approvers", "自动审批")}
       >
         {approverEntries.length === 0 ? (
-          <Empty text="No auto approvers are defined yet." />
+          <Empty text={t("No auto approvers are defined yet.", "暂无自动审批规则。")} />
         ) : (
           approverEntries.map(([target, approvers]) => (
             <List.Item key={target ?? "exit-node"}>
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <Route className="h-4 w-4 shrink-0 opacity-60" />
                 <span className={target === null ? "text-sm" : "font-mono text-sm"}>
-                  {target ?? "Exit nodes"}
+                  {target ?? t("Exit nodes", "出口节点")}
                 </span>
                 <ArrowRight className="h-4 w-4 shrink-0 opacity-60" />
                 <ChipRow values={approvers} />

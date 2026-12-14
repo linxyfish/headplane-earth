@@ -22,6 +22,27 @@ for (const version of testedVersions()) {
       await harness.expectSettled(agent, 1);
     });
 
+    test("a concurrent DERP test cannot take the sync response or overwrite machine data", async () => {
+      harness = await createHarness(version);
+      const agent = await harness.startAgent();
+      await waitForSync(agent);
+      const key = agent.agentNodeKey()!;
+      const before = await agent.lookup([key]);
+      const test = agent.measureDerp();
+      expect(await agent.measureDerp()).toBe("busy");
+      // A network with blocked outbound probes can legitimately have no RTT.
+      const result = await test;
+      expect(["ok", "failed"]).toContain(result);
+      if (result === "ok") {
+        const snapshot = agent.derp()!;
+        expect(Object.values(snapshot.latency!).some((seconds) => seconds > 0)).toBe(true);
+      }
+      expect(await agent.lookup([key])).toEqual(before);
+      await agent.triggerSync();
+      expect(agent.lastSync().consecutiveErrors).toBe(0);
+      expect(agent.lastSync().syncedKeys).toContain(key);
+    });
+
     test("restart reuses the node without creating an auth key", async () => {
       harness = await createHarness(version);
 

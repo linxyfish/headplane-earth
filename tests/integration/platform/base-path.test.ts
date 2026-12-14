@@ -48,6 +48,7 @@ describe.each(["/admin", "/tools/web"])("the production build at %s", (prefix) =
       env: {
         ...env,
         HEADPLANE_CONFIG_PATH: join(dataPath, "missing.yaml"),
+        HEADPLANE_ENV_FILE: join(dataPath, ".env"),
         HEADPLANE_LISTEN_FILE: listenFile,
         HEADPLANE_SERVER__HOST: "127.0.0.1",
         HEADPLANE_SERVER__PORT: String(port),
