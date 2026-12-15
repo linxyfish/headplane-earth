@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 
 import { parseDerpReports } from "~/server/headscale/api/resources/derp-latency";
 import { parsePeerPing } from "~/server/headscale/api/resources/nodes";
-import { coordinates, regionSamples } from "~/utils/derp";
+import { coordinates, machineConnectivity, regionSamples } from "~/utils/derp";
 import {
   mapPoint,
   cameraCenter,
@@ -57,6 +57,57 @@ test("Headscale reports replace stale Agent samples and keep the current home se
   ]);
   expect(regionSamples([], host, undefined, { homeDerp: 7 })).toEqual([{ id: 7, home: true }]);
   expect(regionSamples([], host, {}, reports[nodeKey])).toEqual([]);
+});
+
+test("connectivity preserves false, falls back per field and keeps unknown distinct", () => {
+  const nodeKey = "nodekey:" + "b".repeat(64);
+  const { reports, regions } = parseDerpReports({
+    regions: [
+      {
+        id: 999,
+        code: "tx-sh",
+        name: "上海",
+        latitude: 0,
+        longitude: 0,
+        servers: 1,
+        noMeasure: false,
+      },
+    ],
+    nodes: [
+      {
+        nodeKey,
+        homeDerp: 999,
+        netInfo: {
+          WorkingUDP: true,
+          WorkingIPv6: false,
+          MappingVariesByDestIP: false,
+          UPnP: null,
+          PCP: "false",
+          PMP: false,
+        },
+      },
+    ],
+  });
+  const report = reports[nodeKey];
+  const agent = {
+    HomeDERP: 7,
+    RelayCode: "tok",
+    NetInfo: { WorkingIPv6: true, HairPinning: false, UPnP: true },
+  };
+  const result = machineConnectivity(report, regions, agent);
+  expect(result.netInfo).toEqual({
+    WorkingUDP: true,
+    WorkingIPv6: false,
+    MappingVariesByDestIP: false,
+    HairPinning: false,
+    UPnP: true,
+    PMP: false,
+  });
+  expect(result.relay).toBe("上海 (tx-sh · 999)");
+  expect(machineConnectivity(report, regions).netInfo?.WorkingUDP).toBe(true);
+  expect(machineConnectivity(undefined, [], agent).netInfo?.WorkingIPv6).toBe(true);
+  expect(machineConnectivity(undefined, [], agent).relay).toBe("tok (7)");
+  expect(machineConnectivity(undefined, []).netInfo?.WorkingUDP).toBeUndefined();
 });
 
 test("malformed timestamps and invalid relay timings cannot enter the live report cache", () => {

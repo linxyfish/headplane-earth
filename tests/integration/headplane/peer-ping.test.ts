@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 
+import { loader as machineLoader } from "~/routes/machines/machine";
 import { action, loader } from "~/routes/machines/overview";
 
 import { createTailnet } from "../../harness/tailnet";
@@ -25,6 +26,16 @@ test.runIf(process.env.HP_TEST_DIY_IMAGE)(
       return p;
     });
     const [a, b] = page.nodes;
+    const machine = await app.call(machineLoader, `/machines/${a.id}`, {
+      as,
+      params: { id: a.id },
+    });
+    expect(machine).toMatchObject({
+      connectivity: {
+        netInfo: { WorkingUDP: true },
+        relay: expect.stringContaining("999"),
+      },
+    });
     const form = { intent: "peerPing", source_id: a.id, target_id: b.id };
     const self = await app.call(action, "/machines", { as, form: { ...form, target_id: a.id } });
     expect(self).toMatchObject({ init: { status: 400 } });

@@ -43,6 +43,21 @@ when the server received a report. Tailscale can reuse measurements and skip
 updates when only latency changes. Neither refreshing the page nor syncing the
 Agent requests a new measurement from the device.
 
+## Machine connectivity
+
+Open a machine and check **Connectivity** for the preferred DERP, UDP and IPv6
+availability, NAT mapping behavior and port mapping protocols. Headplane uses
+each boolean reported by the authenticated Headscale DIY endpoint and fills
+missing checks from the Agent when available. A disabled Agent does not hide
+server reports. **Unknown** indicates that neither source supplied a result.
+Current Tailscale versions can omit NAT hairpinning entirely.
+
+A stable mapping can help peers connect directly. An undetected port mapping
+protocol alone does not indicate a connection problem. The preferred DERP can
+differ from the current traffic path. These checks reflect the last reported
+state and can be stale for offline machines. The time shown for a DERP latency
+sample applies only to that sample.
+
 ## Reading the globe
 
 Select a region in the list or on the globe. Use the arrows to rotate, the zoom controls to separate nearby points, and Reset view to see both ends again. The list includes all regions, including those behind the globe, at the same coordinates, and without coordinates. The blue dashed arc identifies a measured round trip to a region. A square marks a device and a circle marks a region. An amber circle marks the home region. Embedded identifies the configured Headscale relay when it matches the map.

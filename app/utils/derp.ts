@@ -25,11 +25,47 @@ export interface DerpMap {
 export interface DerpSnapshot extends DerpMap {
   testedAt?: string;
 }
+const checks = [
+  "MappingVariesByDestIP",
+  "HairPinning",
+  "WorkingIPv6",
+  "WorkingUDP",
+  "UPnP",
+  "PCP",
+  "PMP",
+] as const;
+type Connectivity = Partial<Record<(typeof checks)[number], boolean>>;
+
 export interface DeviceReport {
+  netInfo?: Connectivity;
   location?: MapLocation;
   homeDerp: number;
   latency?: Record<string, number>;
   receivedAt?: string;
+}
+
+export function machineConnectivity(
+  report: DeviceReport | undefined,
+  regions: DerpRegion[],
+  agent?: HostInfo,
+) {
+  const netInfo: Connectivity = {};
+  for (const key of checks) {
+    const value = report?.netInfo?.[key] ?? agent?.NetInfo?.[key];
+    if (typeof value === "boolean") netInfo[key] = value;
+  }
+  const home = report?.homeDerp || agent?.HomeDERP || agent?.NetInfo?.PreferredDERP;
+  const region = home ? regions.find((r) => r.id === home) : undefined;
+  // Never pair a newly reported home with the Agent's previous region code.
+  const code = !report?.homeDerp || home === agent?.HomeDERP ? agent?.RelayCode : undefined;
+  const relay = region
+    ? `${region.name} (${[region.code, home].filter(Boolean).join(" · ")})`.trim()
+    : home && code
+      ? `${code} (${home})`
+      : home
+        ? String(home)
+        : code;
+  return { netInfo, relay };
 }
 
 export interface RegionSample {

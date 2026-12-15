@@ -5,7 +5,7 @@ import Attribute from "~/components/attribute";
 import Button from "~/components/button";
 import Link from "~/components/link";
 import PageHeader from "~/components/page-header";
-import Section, { SettingList } from "~/components/section";
+import Section, { SettingList, SettingRow } from "~/components/section";
 import StatusCircle from "~/components/status-circle";
 import {
   agentsContext,
@@ -15,8 +15,9 @@ import {
   headscaleLiveStoreContext,
   requestApiContext,
 } from "~/server/context";
-import { nodesResource, usersResource } from "~/server/headscale/live-store";
+import { derpResource, nodesResource, usersResource } from "~/server/headscale/live-store";
 import { Capabilities } from "~/server/web/roles";
+import { machineConnectivity } from "~/utils/derp";
 import { getOSInfo, getTSVersion } from "~/utils/host-info";
 import { useTranslation } from "~/utils/i18n";
 import { extractTagOwnerTags, isNoExpiry, mapNodes, sortAssignableTags } from "~/utils/node-info";
@@ -61,12 +62,22 @@ export async function loader({ request, params, context }: Route.LoaderArgs) {
   }
 
   const agents = agentsFeature.state === "enabled" ? agentsFeature.value : undefined;
-  const [lookup, policyResult] = await Promise.allSettled([
+  const [lookup, policyResult, derp] = await Promise.allSettled([
     agents?.lookup([node.nodeKey]),
     api.policy.get(),
+    headscaleLiveStore.get(derpResource, api),
   ]);
   const stats = lookup.status === "fulfilled" ? lookup.value : undefined;
   const [enhancedNode] = mapNodes([node], stats);
+  const reports =
+    derp.status === "fulfilled" && typeof derp.value.data !== "string"
+      ? derp.value.data
+      : undefined;
+  const connectivity = machineConnectivity(
+    reports?.reports[node.nodeKey],
+    reports?.regions ?? [],
+    stats?.[node.nodeKey],
+  );
   const tags = [...node.tags].toSorted();
   const supportsNodeOwnerChange = !headscale.capabilities.nodeOwnerIsImmutable;
   const supportsDisablingKeyExpiry = headscale.capabilities.keyExpiryCanBeDisabled;
@@ -88,6 +99,7 @@ export async function loader({ request, params, context }: Route.LoaderArgs) {
     magic,
     node: enhancedNode,
     stats: stats?.[enhancedNode.nodeKey],
+    connectivity,
     supportsNodeOwnerChange: supportsNodeOwnerChange,
     supportsDisablingKeyExpiry: supportsDisablingKeyExpiry,
     tags,
@@ -108,6 +120,7 @@ export default function Page({
     magic,
     agent,
     stats,
+    connectivity: { netInfo, relay },
     existingTags,
     policyTags,
     supportsNodeOwnerChange,
@@ -348,49 +361,80 @@ export default function Page({
           ) : undefined}
         </SettingList>
       </Section>
-      {stats ? (
-        <Section
-          description={t(
-            "What the machine reported about its network. Useful when debugging connections.",
-            "设备上报的网络信息，可用于排查连接故障。",
-          )}
-          title={t("Connectivity", "网络连接")}
-        >
-          <SettingList>
-            {stats.Endpoints ? (
-              <Attribute isMono name={t("Endpoints", "端点")} value={stats.Endpoints.join("\n")} />
-            ) : undefined}
-            <Attribute
-              name={t("Varies", "映射随目标变化")}
-              tooltip={t(
-                "Whether the machine is behind a difficult NAT that changes its IP address depending on the destination.",
-                "设备所在的 NAT 是否会随目标地址改变映射。",
-              )}
-              value={stats.NetInfo?.MappingVariesByDestIP ? t("Yes", "是") : t("No", "否")}
-            />
-            <Attribute
-              name={t("Hairpinning", "NAT 回环")}
-              tooltip={t(
-                "Whether the machine needs to traverse NATs with hairpinning.",
-                "设备是否需要通过 NAT 回环访问。",
-              )}
-              value={stats.NetInfo?.HairPinning ? t("Yes", "是") : t("No", "否")}
-            />
-            <Attribute
-              name="IPv6"
-              value={stats.NetInfo?.WorkingIPv6 ? t("Yes", "是") : t("No", "否")}
-            />
-            <Attribute
-              name="UDP"
-              value={stats.NetInfo?.WorkingUDP ? t("Yes", "是") : t("No", "否")}
-            />
-            <Attribute name="UPnP" value={stats.NetInfo?.UPnP ? t("Yes", "是") : t("No", "否")} />
-            <Attribute name="PCP" value={stats.NetInfo?.PCP ? t("Yes", "是") : t("No", "否")} />
-            <Attribute name="NAT-PMP" value={stats.NetInfo?.PMP ? t("Yes", "是") : t("No", "否")} />
-          </SettingList>
-        </Section>
-      ) : undefined}
+      <Section
+        title={t("Connectivity", "网络连接")}
+        description={t(
+          "Last reported network checks. Unknown means no result was reported.",
+          "设备最近上报的网络检测结果。未上报的项目显示为“未知”。",
+        )}
+      >
+        <SettingList>
+          {stats?.Endpoints?.length ? (
+            <Attribute isMono name={t("Endpoints", "端点")} value={stats.Endpoints.join("\n")} />
+          ) : undefined}
+          <Attribute
+            name={t("Preferred DERP", "首选中继")}
+            value={relay || t("Unknown", "未知")}
+            tooltip={t(
+              "The preferred relay can differ from the current traffic path.",
+              "设备可能与其他节点直连，首选中继不代表当前流量路径。",
+            )}
+          />
+          <ConnectivityRow label="UDP" value={netInfo.WorkingUDP} kind="available" />
+          <ConnectivityRow label="IPv6" value={netInfo.WorkingIPv6} kind="available" />
+          <ConnectivityRow
+            label={t("Varies", "映射随目标变化")}
+            value={netInfo.MappingVariesByDestIP}
+            kind="varies"
+            tooltip={t(
+              "A stable NAT mapping helps establish direct connections.",
+              "映射保持稳定通常有利于建立直连。",
+            )}
+          />
+          <ConnectivityRow
+            label={t("Hairpinning", "NAT 回环")}
+            value={netInfo.HairPinning}
+            kind="boolean"
+          />
+          <ConnectivityRow label="UPnP" value={netInfo.UPnP} kind="detected" />
+          <ConnectivityRow label="PCP" value={netInfo.PCP} kind="detected" />
+          <ConnectivityRow label="NAT-PMP" value={netInfo.PMP} kind="detected" />
+        </SettingList>
+      </Section>
     </div>
+  );
+}
+
+function ConnectivityRow({
+  label,
+  value,
+  kind,
+  tooltip,
+}: {
+  label: string;
+  value?: boolean;
+  kind: "available" | "detected" | "boolean" | "varies";
+  tooltip?: string;
+}) {
+  const { t } = useTranslation();
+  let text = t("Unknown", "未知");
+  let color = "text-muted";
+  if (typeof value === "boolean") {
+    if (kind === "available") {
+      text = value ? t("Available", "可用") : t("Unavailable", "不可用");
+      color = value ? "text-ok" : "text-warn";
+    } else if (kind === "detected") {
+      text = value ? t("Detected", "已检测到") : t("Not detected", "未检测到");
+      if (value) color = "text-fg";
+    } else {
+      text = value ? t("Yes", "是") : t("No", "否");
+      color = kind === "varies" ? (value ? "text-warn" : "text-ok") : "text-fg";
+    }
+  }
+  return (
+    <SettingRow label={label} tooltip={tooltip}>
+      <span className={color}>{text}</span>
+    </SettingRow>
   );
 }
 

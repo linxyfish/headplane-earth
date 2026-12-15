@@ -15,6 +15,7 @@
 
 ## Fixes
 
+- Machine details now show unreported network checks as Unknown. Compatible Headscale DIY servers supply individual checks and the preferred relay even when the Agent has no network information.
 - Agent sync gives newly registered temporary nodes time to connect before cleanup, preventing Browser SSH sessions from disappearing during startup.
 - The Agent now checks Headscale connectivity using its actual Tailscale capability version, so newer Headscale servers can accept it at startup.
 - Scheduled updates can now replace a restarting Headplane container when a new image is available. Stopped and paused containers stay untouched.

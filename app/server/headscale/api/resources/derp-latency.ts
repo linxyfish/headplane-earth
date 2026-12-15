@@ -21,7 +21,27 @@ const location = v.optional(
   ),
 );
 
+// Keep valid checks and timings even if another check is missing or malformed.
+const check = v.optional(v.fallback(v.optional(v.boolean()), undefined));
+const netInfo = v.optional(
+  v.fallback(
+    v.optional(
+      v.object({
+        MappingVariesByDestIP: check,
+        HairPinning: check,
+        WorkingIPv6: check,
+        WorkingUDP: check,
+        UPnP: check,
+        PCP: check,
+        PMP: check,
+      }),
+    ),
+    undefined,
+  ),
+);
+
 const report = v.object({
+  netInfo,
   location,
   nodeKey: v.pipe(v.string(), v.regex(/^nodekey:[a-f0-9]{64}$/)),
   homeDerp: v.pipe(v.number(), v.integer(), v.minValue(0)),
