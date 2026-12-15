@@ -85,6 +85,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
 
   return {
     reportRegions: reports?.regions,
+    peerPing: reports?.peerPing ?? false,
     reportsUnavailable: latency === "unavailable",
     agent: agentSync
       ? {
@@ -134,7 +135,11 @@ const ROUTE_MATCH: Record<string, (n: PopulatedNode) => boolean> = {
 
 export default function Page({ loaderData }: Route.ComponentProps) {
   const { t } = useTranslation();
-  const test = useLatencyTest(loaderData.writable, loaderData.agent?.nodeKey);
+  const test = useLatencyTest(
+    loaderData.writable,
+    loaderData.agent?.nodeKey,
+    loaderData.populatedNodes,
+  );
   const [searchParams, setSearchParams] = useSearchParams();
   const [sortField, setSortField] = useState<SortField>("name");
   const [sortDirection, setSortDirection] = useState<SortDirection>("asc");
@@ -281,6 +286,7 @@ export default function Page({ loaderData }: Route.ComponentProps) {
       <DerpPanel
         test={test}
         reportRegions={loaderData.reportRegions}
+        peerPing={loaderData.peerPing}
         reportsUnavailable={loaderData.reportsUnavailable}
         nodes={loaderData.populatedNodes}
         agent={loaderData.agent}

@@ -19,6 +19,7 @@ import { normalizeRegistrationKey } from "~/utils/register-key";
 import { machineName } from "./schemas";
 
 const nodeId = v.pipe(v.string(), v.minLength(1));
+const probeId = v.pipe(v.string(), v.regex(/^[1-9]\d{0,19}$/));
 const toggle = v.picklist(["true", "false"]);
 
 export const machineAction = createAction({
@@ -55,9 +56,51 @@ export const machineAction = createAction({
     };
   },
   intents: {
+    peerPing: {
+      capability: Capabilities.write_machines,
+      fields: { source_id: probeId, target_id: probeId },
+      async handler({ source_id, target_id }, { api, requireNode }) {
+        if (source_id === target_id) throw new ActionError("Choose two different machines");
+        const pair = await Promise.all([requireNode(source_id), requireNode(target_id)]);
+        if (
+          pair.some(
+            (n) => !n.online || (!isNoExpiry(n.expiry) && Date.parse(n.expiry!) <= Date.now()),
+          )
+        )
+          throw new ActionError("Machine unavailable", 409);
+        try {
+          const result = await api.nodes.ping(source_id, target_id);
+          return ok(undefined, {
+            sourceId: result.sourceId,
+            nodeId: result.targetId,
+            ms: String(result.latencyMs),
+            path: result.path === "peer-relay" ? "peer" : result.path,
+            regionId: String(result.derpRegionId ?? ""),
+            measuredAt: result.measuredAt,
+          });
+        } catch (error) {
+          if (isDataWithApiError(error)) {
+            switch (error.data.statusCode) {
+              case 403:
+                throw new ActionError("Path forbidden", 403);
+              case 429:
+                throw new ActionError("Source busy", 429);
+              case 400:
+              case 409:
+                throw new ActionError("Machine unavailable", 409);
+              case 404:
+              case 405:
+              case 501:
+                throw new ActionError("Probe unavailable", 503);
+            }
+          }
+          throw new ActionError("No peer response", 503);
+        }
+      },
+    },
     peerLatency: {
       capability: Capabilities.write_machines,
-      fields: { node_id: nodeId },
+      fields: { node_id: probeId },
       async handler({ node_id }, { agents, requireNode }) {
         if (agents.state !== "enabled") throw new ActionError("Agent unavailable");
         const node = await requireNode(node_id);
@@ -71,6 +114,7 @@ export const machineAction = createAction({
         if (result === "failed") throw new ActionError("No peer response", 503);
         return ok(undefined, {
           nodeId: node.id,
+          measuredAt: result.measuredAt ?? new Date().toISOString(),
           ms: String(result.ms),
           path: result.path,
           regionId: String(result.regionId ?? ""),

@@ -1,81 +1,53 @@
-import { coordinates, type RegionSample } from "./derp";
+import { geoDistance, geoInterpolate, geoOrthographic } from "d3-geo";
 
-const rad = Math.PI / 180;
-export const radius = 124;
-// Orthographic projection. The selected region is always on the visible hemisphere.
-export function projection(center: number, tilt: number) {
-  const cos = Math.cos(tilt * rad),
-    sin = Math.sin(tilt * rad);
-  return (latitude: number, longitude: number) => {
-    const lat = latitude * rad,
-      lon = (longitude - center) * rad;
-    const z = Math.cos(lat) * Math.cos(lon);
-    if (sin * Math.sin(lat) + cos * z < 0) return;
-    return {
-      x: Math.round(200 + radius * Math.cos(lat) * Math.sin(lon)),
-      y: Math.round(145 - radius * (cos * Math.sin(lat) - sin * z)),
-    };
-  };
+import { coordinates, type MapLocation } from "./derp";
+
+// GeoJSON and D3 both use [longitude, latitude]. Convert once at the boundary.
+export type Position = [number, number];
+export function location(lat?: number, lon?: number): Position | undefined {
+  const point = coordinates(lat, lon);
+  if (point) return [point.lon, point.lat];
+}
+// The browser's manual pin is applied last in Globe, above all automatic data.
+export function mapPoint(
+  lat?: number,
+  lon?: number,
+  report?: MapLocation,
+): { point?: Position; estimate?: string } {
+  const supplied = location(lat, lon);
+  if (supplied) return { point: supplied };
+  const point = location(report?.latitude, report?.longitude);
+  if (!point || report?.source !== "ip") return { point };
+  return { point, estimate: [report.city, report.country].filter(Boolean).join(", ") };
 }
 
-export function position(row?: RegionSample) {
-  return coordinates(row?.region?.latitude, row?.region?.longitude);
+export function parsePin(lat: string, lon: string) {
+  if (!lat.trim() || !lon.trim()) return;
+  return location(Number(lat), Number(lon));
+}
+export const radius = 143;
+export function projection(center: Position, zoom = 1) {
+  return geoOrthographic()
+    .translate([180, 156])
+    .rotate([-center[0], -center[1]])
+    .scale(radius * zoom)
+    .precision(0.35)
+    .clipAngle(90);
+}
+export function cameraCenter(a?: Position, b?: Position): Position {
+  if (a && b && geoDistance(a, b) < Math.PI - 1e-6) return geoInterpolate(a, b)(0.5);
+  return b ?? a ?? [115, 28];
+}
+export function visiblePoint(view: ReturnType<typeof projection>, loc?: Position) {
+  if (!loc) return;
+  const [x, y] = view.translate();
+  // A projection invoked as a function bypasses D3's normal hemisphere clipping.
+  if (geoDistance(view.invert!([x, y])!, loc) > Math.PI / 2) return;
+  const point = view(loc);
+  if (point && Math.hypot(point[0] - x, point[1] - y) <= radius + 1e-6) return point;
 }
 
-interface Point {
-  x: number;
-  y: number;
-}
-
-export function globeMarkers(
-  project: ReturnType<typeof projection>,
-  rows: RegionSample[],
-  location?: ReturnType<typeof coordinates>,
-  agent?: { location?: ReturnType<typeof coordinates> },
-) {
-  // Reserve visible coordinates first. Separate nearby targets so each stays hoverable.
-  const occupied: Point[] = [];
-  const available = ({ x, y }: Point) =>
-    occupied.every((other) => Math.hypot(other.x - x, other.y - y) >= 24);
-  function nearestSlot(point: Point) {
-    if (available(point)) return point;
-    // Search concentric rings up to the globe's diameter.
-    for (let ring = 1; ring <= 10; ring++) {
-      for (let i = 0; i < ring * 6; i++) {
-        const angle = (i * Math.PI) / (3 * ring);
-        const x = point.x + Math.cos(angle) * ring * 26;
-        const y = point.y + Math.sin(angle) * ring * 26;
-        if (Math.hypot(x - 200, y - 145) <= radius && available({ x, y })) return { x, y };
-      }
-    }
-    return point;
-  }
-  function place(point: Point, schematic: boolean) {
-    const slot = nearestSlot(point);
-    occupied.push(slot);
-    return { ...slot, schematic: schematic || slot !== point };
-  }
-
-  const projected = rows.map((row) => {
-    const loc = position(row);
-    const point = loc && project(loc.lat, loc.lon);
-    return point && place(point, false);
-  });
-  const origin = location && project(location.lat, location.lon);
-  const source = place(origin ?? { x: 130, y: 185 }, !origin);
-  // No coordinates or on the far side. These are display slots, never geographic data.
-  const count = projected.filter((point) => !point).length;
-  let slot = 0;
-  const relays = rows.map((row, i) => {
-    let point = projected[i];
-    if (!point) {
-      const angle = (2 * Math.PI * slot++) / count - Math.PI / 6;
-      point = place({ x: 200 + 88 * Math.cos(angle), y: 145 + 88 * Math.sin(angle) }, true);
-    }
-    return { row, ...point };
-  });
-  const loc = agent?.location;
-  const destination = loc && project(loc.lat, loc.lon);
-  const agentPoint = agent && place(destination ?? { x: 270, y: 185 }, !destination);
-  return { source, relays, agentPoint };
+export function recent(time: string | undefined, now: number) {
+  const age = now - Date.parse(time ?? "");
+  return age >= -5000 && age < 120_000;
 }

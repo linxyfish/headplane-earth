@@ -12,19 +12,9 @@ for active tests and connection paths.
 
 ## Data sources
 
-The panel distinguishes between three kinds of measurements.
-
-- **Machine reports**: each node's latest STUN timings reported to the tailnet
-  (`NetInfo.DERPLatency`), split into IPv4 and IPv6 when available, along with
-  its preferred (`Home`) relay region. Selecting a machine also shows the last
-  observed path between that machine and the Agent (direct, peer relay, or DERP)
-  when traffic was recently active.
-- **Agent test**: an on-demand `netcheck` run directly from the Headplane
-  Agent against the tailnet's current DERP map, including private or custom
-  relays.
-- **Test to Agent** sends one Tailscale discovery ping from the Agent to the
-  selected online machine. The result shows the round-trip time and the path
-  used by that reply. A first reply can use a relay before a direct path opens.
+- **Machine reports** show the most recent STUN samples received from the selected machine. IPv4 and IPv6 samples are kept separate. Home marks the preferred relay. Fastest marks the lowest measured latency. Neither indicates a current route.
+- **Agent test** runs netcheck from the Headplane Agent against the current tailnet DERP map, including private regions. These samples belong to the Agent only.
+- **Direct connections** shows the path between a chosen source and each target. A test uses Tailscale discovery pings, independently of the DERP measurements.
 
 ## Receiving machine reports from Headscale DIY
 
@@ -55,51 +45,25 @@ Agent requests a new measurement from the device.
 
 ## Reading the globe
 
-- Hover over or tap the **yellow** test source to compare round-trip times to
-  every relay region, sorted from lowest to highest. Select a different source
-  to switch between machine reports and the Agent's last test.
-- A star on the globe and a highlighted first row mark the machine’s **Home DERP**.
-  **Fastest** marks the lowest reported time. Selecting another region keeps the
-  home marker in place.
-- Hover over or tap a **green** relay to see its latency from the selected source
-  and any separate IPv4 and IPv6 results. Use Tab and Enter to open a marker
-  with the keyboard and Escape to close it.
-- Select a region in the list to bring it into view and highlight its path.
-  **Home** indicates a preferred relay. Actual traffic may take another path.
+Select a region in the list or on the globe. Use the arrows to rotate, the zoom controls to separate nearby points, and Reset view to see both ends again. The list includes all regions, including those behind the globe, at the same coordinates, and without coordinates. The blue dashed arc identifies a measured round trip to a region. A square marks a device and a circle marks a region. An amber circle marks the home region. Embedded identifies the configured Headscale relay when it matches the map.
 
-Each relay result is a round-trip time in milliseconds for a region, which may
-contain multiple servers. **No sample** or a dash means the source has no measurement.
-The globe labels schematic positions for missing coordinates, regions on the
-far side, and markers moved apart to prevent overlap. Dashed lines indicate a
-schematic endpoint or a missing measurement.
+The globe uses Natural Earth land at 1:50m and an orthographic projection. Device coordinates come from Hostinfo.Location and relay coordinates from the DERP map. Valid coordinates take precedence over IP estimates. A region can contain multiple servers.
 
-## Checking latency to Headscale’s embedded relay
+When a coordinate pair is missing, invalid or zero, the DIY server looks up a public IPv4 or IPv6 address in its local [DB-IP City Lite database](https://db-ip.com/db/download/ip-to-city-lite) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). It checks device endpoints in reported order. A DERP node with no configured IP can use its hostname through the server's DNS resolver. DNS results are cached for 15 minutes, misses for one minute. Only coordinates and their origin, plus city and country when available, are added to the authenticated report. No device IP is sent to an external geolocation service.
 
-Select a machine under **Source**. The yellow line connects that machine to
-Headscale’s embedded DERP region. Read the latest reported round-trip time
-below the globe. Select another region to compare its green line with the
-yellow line. Selecting **Agent test** switches both lines to the Agent’s results.
+An **IP estimate** represents the network exit. VPNs, shared addresses, mobile networks, anycast and CDNs can place it far from the physical device. Private addresses and Tailscale addresses cannot supply a location. A lookup miss leaves the marker off the globe. To disable IP estimates, set `DERP_GEOIP_DB=off` on Headscale and restart it. For an updated database, mount a trusted City MMDB read-only at `/usr/share/headscale/city.mmdb` and recreate the container. Never truncate a live memory-mapped database.
 
-Headplane reads `derp.server.enabled` and `derp.server.region_id` from the
-Headscale configuration at `headscale.config_path`. The yellow line appears
-when the enabled region matches the DERP map or a machine report. A missing
-sample leaves the latency blank or marked **No sample**. The measurement
-covers the relay region. It does not measure the Headscale control API or
-show which relay carries traffic.
+Use **Locations** to enter WGS84 latitude and longitude in decimal degrees. West and south use negative values. Manual pins override the supplied coordinates. They are kept in this browser's local storage by node public key or region ID and code. Clear pins on shared browsers or after a device moves. Use **Clear pin** to return to the reported value. Pins do not change the tailnet configuration.
 
-## Measuring a machine’s path to the Agent
+## Checking a connection
 
-Click **Test to Agent** in an online machine’s row or select the machine in
-the panel and use the same action. The Agent cannot test itself. The result
-appears in the machine row and in the panel.
-The yellow line now ends at the blue Agent marker. The result shows a direct
-connection, a peer relay, or the DERP region used when available. Switching
-sources clears this result. A machine can respond even if its report omits
-DERP timings.
+1. Open **Machines** and select **Direct connections**. Choose a source. Local means the Agent host. To measure from another node to the Agent, choose that node as the source and the Agent as the target.
+2. Select **Test** beside an online target. The machine row shortcut always probes from the Agent. Both probes require machine write permission. Offline and expired endpoints cannot be tested.
+3. Read the path, measurement time and round-trip time. A green solid line means direct UDP. A dashed amber line means a DERP or peer relay replied. A relay can be temporary. Direct UDP can also be a LAN connection. A timeout leaves the path unknown. Lines describe relationships, not physical cable routes. A missing endpoint or known relay coordinate suppresses that line.
 
-Run the Agent on the Headscale host to measure the tailnet path to that host.
-An Agent on another machine measures the path to its own host. This test
-requires an Agent binary that ships with this version of Headplane.
+Active results stay on this page for two minutes. Recent active paths from the Agent's status are marked **Observed**. A preferred DERP alone never confirms a relay path. Source and destination are directional. Changing the source never copies a result from another pair.
+
+Remote tests require the DIY server advertising `peerPing`. It sends a Disco request to the source over the control channel and accepts a one-time Noise response. Only approved peers with a matching directional network grant are eligible. Each source can have one test in flight with a two-second cooldown. The server allows 12 seconds and up to four attempts, retrying relay replies as a direct path may open. The local Agent uses up to four attempts within eight seconds. A sleeping mobile client may need to reconnect before replying.
 
 ## Testing relay regions
 
@@ -108,5 +72,5 @@ requires an Agent binary that ships with this version of Headplane.
 3. Click **Test relays** to measure round-trip times from the Agent host to
    every measurable region in the current DERP map.
 
-Both active tests require permission to manage machines and share a limit of
+The two Agent tests require permission to manage machines and share a limit of
 one run every 10 seconds. Retry when the Agent has finished syncing.

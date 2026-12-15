@@ -1,6 +1,15 @@
 import type { HostInfo } from "~/types";
 
+export interface MapLocation {
+  latitude: number;
+  longitude: number;
+  source: "ip" | "reported";
+  city?: string;
+  country?: string;
+}
+
 export interface DerpRegion {
+  location?: MapLocation;
   id: number;
   code: string;
   name: string;
@@ -17,6 +26,7 @@ export interface DerpSnapshot extends DerpMap {
   testedAt?: string;
 }
 export interface DeviceReport {
+  location?: MapLocation;
   homeDerp: number;
   latency?: Record<string, number>;
   receivedAt?: string;

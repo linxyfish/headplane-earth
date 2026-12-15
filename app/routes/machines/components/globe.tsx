@@ -1,283 +1,485 @@
-import { Popover } from "@base-ui/react/popover";
-import { Star } from "lucide-react";
-import { useMemo, type ReactNode } from "react";
+import { geoGraticule10, geoPath } from "d3-geo";
+import { ChevronLeft, ChevronRight, LocateFixed, MapPin, Minus, Plus, X } from "lucide-react";
+import { useEffect, useId, useMemo, useState } from "react";
+import { feature } from "topojson-client";
+import atlas from "world-atlas/land-50m.json";
 
-import land from "~/assets/land.json";
-import { type coordinates, type RegionSample, timing } from "~/utils/derp";
-import { globeMarkers, position, projection, radius } from "~/utils/derp-globe";
+import Button from "~/components/button";
+import {
+  cameraCenter,
+  location,
+  parsePin,
+  projection,
+  radius,
+  visiblePoint,
+  type Position,
+} from "~/utils/derp-globe";
 import { useTranslation } from "~/utils/i18n";
 
-// Natural Earth 1:110m land, stored as horizontal runs at two-degree intervals.
-function drawEarth(project: ReturnType<typeof projection>) {
-  let dots = "",
-    grid = "";
-  for (const [lat, ...runs] of land) {
-    for (let i = 0; i < runs.length; i += 2) {
-      for (let lon = runs[i]; lon <= runs[i + 1]; lon += 2) {
-        const p = project(lat, lon);
-        if (p) dots += "M" + p.x + " " + p.y + "h.1";
-      }
-    }
-  }
-  function line(point: (i: number) => ReturnType<typeof project>) {
-    let move = true;
-    for (let i = -180; i <= 180; i += 3) {
-      const p = point(i);
-      if (p) grid += (move ? "M" : "L") + p.x + " " + p.y;
-      move = !p;
-    }
-  }
-  for (let lat = -60; lat <= 60; lat += 30) line((lon) => project(lat, lon));
-  for (let lon = -180; lon < 180; lon += 30)
-    line((lat) => (Math.abs(lat) <= 90 ? project(lat, lon) : undefined));
-  return { dots, grid };
-}
-
-function Marker({
-  point,
-  label,
-  active,
-  home,
-  children,
-}: {
-  point: { x: number; y: number; schematic: boolean };
-  label: string;
-  active: boolean;
+// Natural Earth 1:50m land, bundled locally. No device data leaves the browser.
+const world = atlas as unknown as Parameters<typeof feature>[0];
+const land = feature(world, world.objects.land);
+const grid = geoGraticule10();
+export interface Place {
+  id: string;
+  name: string;
+  point?: Position;
+  estimate?: string;
+  kind: "device" | "region";
   home?: boolean;
-  children: ReactNode;
-}) {
-  const { t } = useTranslation();
+  description?: string;
+}
+export interface MapLink {
+  from: string;
+  to: string;
+  type: "direct" | "derp" | "peer" | "sample";
+  via?: string;
+}
+interface Props {
+  places: Place[];
+  origin?: string;
+  focus?: string;
+  links: MapLink[];
+  onSelect: (id: string) => void;
+}
+
+function coordinateLabel([lon, lat]: Position) {
   return (
-    <Popover.Root>
-      <Popover.Trigger
-        openOnHover
-        delay={0}
-        closeDelay={100}
-        aria-label={label}
-        className="group focus-ring absolute flex size-6 -translate-1/2 cursor-pointer items-center justify-center rounded-full hover:z-10 focus-visible:z-10"
-        style={{ left: point.x / 4 + "%", top: point.y / 3 + "%" }}
-      >
-        {home ? (
-          <Star
-            aria-hidden
-            className="text-warn bg-warn-subtle size-5 rounded-full fill-current p-0.5 ring-2 ring-current"
-          />
-        ) : (
-          <span
-            className={
-              active
-                ? "border-surface size-4 rounded-full border-2 bg-current ring-4 ring-current/25 group-hover:ring-current/50"
-                : "border-surface size-3 rounded-full border-2 bg-current ring-1 ring-current/60 group-hover:ring-4"
-            }
-          />
-        )}
-      </Popover.Trigger>
-      <Popover.Portal>
-        <Popover.Positioner side="top" sideOffset={4} collisionPadding={8} className="z-50">
-          <Popover.Popup
-            aria-label={label}
-            className="bg-raised text-fg border-overlay shadow-overlay w-60 max-w-[calc(100vw-1rem)] rounded-lg p-3 text-sm outline-hidden"
-          >
-            {children}
-            {point.schematic && (
-              <p className="text-muted mt-2 text-xs">{t("Schematic position", "示意位置")}</p>
-            )}
-          </Popover.Popup>
-        </Popover.Positioner>
-      </Popover.Portal>
-    </Popover.Root>
+    Math.abs(lat).toFixed(2) +
+    "° " +
+    (lat < 0 ? "S" : "N") +
+    "  ·  " +
+    Math.abs(lon).toFixed(2) +
+    "° " +
+    (lon < 0 ? "W" : "E")
   );
 }
 
-export default function Globe({
-  rows,
-  selected,
-  embedded,
-  agentTest,
-  source,
-  sourceName,
-}: {
-  rows: RegionSample[];
-  selected?: RegionSample;
-  embedded?: RegionSample;
-  agentTest?: { ms: number; location?: ReturnType<typeof coordinates> };
-  source?: ReturnType<typeof coordinates>;
-  sourceName: string;
-}) {
+// Keep precise coordinates on this browser. Scope pins to a machine key or region identity.
+function usePins() {
+  const [pins, setPins] = useState<Record<string, Position>>({});
+  const [failed, setFailed] = useState(false);
+  const key = "hp.globe.v1";
+  useEffect(() => {
+    try {
+      const saved: unknown = JSON.parse(localStorage.getItem(key) ?? "{}");
+      const valid: Record<string, Position> = {};
+      if (saved && typeof saved === "object")
+        for (const [id, point] of Object.entries(saved)) {
+          if (Array.isArray(point) && location(point[1], point[0]))
+            valid[id] = [point[0], point[1]];
+        }
+      setPins(valid);
+    } catch {
+      setFailed(true);
+    }
+  }, []);
+  function save(id: string, point?: Position) {
+    const next = { ...pins };
+    if (point) next[id] = point;
+    else delete next[id];
+    setPins(next);
+    try {
+      localStorage.setItem(key, JSON.stringify(next));
+      setFailed(false);
+    } catch {
+      setFailed(true);
+    }
+  }
+  return { pins, save, failed };
+}
+
+const control =
+  "focus-ring hover:bg-surface inline-flex size-11 items-center justify-center rounded-md disabled:opacity-40";
+export default function Globe({ places, origin, focus, links, onSelect }: Props) {
   const { t } = useTranslation();
-  const target = position(selected);
-  const center = (target?.lon ?? 120) - 20;
-  const tilt = (target?.lat ?? 30) * 0.65;
-  const project = useMemo(() => projection(center, tilt), [center, tilt]);
-  const { dots, grid } = useMemo(() => drawEarth(project), [project]);
-  const { source: start, relays, agentPoint } = globeMarkers(project, rows, source, agentTest);
-  const highlight = agentPoint ?? relays.find(({ row }) => row === embedded);
-  const home = relays.find((point) => point.row.home);
-  const comparison = relays.find(
-    (point) => point.row === selected && point !== highlight && point !== home,
-  );
-  const paths = [
-    { end: comparison, ms: selected?.ms },
-    { end: highlight, ms: agentTest?.ms ?? embedded?.ms },
-    { end: home !== highlight ? home : undefined, ms: home?.row.ms },
-  ];
-  const showSource = rows.length > 0 || !!agentPoint;
-  const relayLabel = t("Relay", "中转节点");
-  const testLabel = t("Test source", "测速节点");
-  const name = (row: RegionSample) => {
-    const region = row.region?.name || "DERP " + row.id;
-    return (
-      region +
-      (row === embedded ? t(" (embedded)", "（内置）") : "") +
-      (row.home ? t(" · Home DERP", " · 首选 DERP") : "")
-    );
-  };
-  const latency = (row: RegionSample) =>
-    row.ms !== undefined
-      ? timing(row.ms)
-      : row.region?.noMeasure
-        ? t("Excluded", "免测")
-        : t("No sample", "暂无数据");
+  const { pins, save, failed } = usePins();
+  const [edit, setEdit] = useState<string>();
+  const [error, setError] = useState(false);
+  const [camera, setCamera] = useState<{ key: string; center: Position; zoom: number }>();
+  const clip = useId();
+  const points = new Map(places.map((p) => [p.id, pins[p.id] ?? p.point]));
+  const selected = places.find((p) => p.id === focus);
+  const current = places.find((p) => p.id === edit);
+  const target = (focus && points.get(focus)) || undefined;
+  const source = (origin && points.get(origin)) || undefined;
+  const key = JSON.stringify([origin, focus, source, target]);
+  const auto = cameraCenter(source, target);
+  const { center, zoom } = camera?.key === key ? camera : { center: auto, zoom: 1 };
+  const [lon, lat] = center;
+  const { view, path, coast, lines } = useMemo(() => {
+    const view = projection([lon, lat], zoom);
+    const path = geoPath(view).digits(1);
+    return { view, path, coast: path(land) ?? "", lines: path(grid) ?? "" };
+  }, [lon, lat, zoom]);
+  const visible = places
+    .flatMap((place) => {
+      const point = visiblePoint(view, points.get(place.id));
+      return point ? [{ place, point }] : [];
+    })
+    .sort((a, b) => Number(a.place.id === focus) - Number(b.place.id === focus));
+  const labels = visible
+    .filter(({ place }) => place.id === focus || place.id === origin)
+    .sort((a, b) => a.point[1] - b.point[1]);
+  const missing = places.filter((p) => !points.get(p.id));
+  function originLabel(p: Place) {
+    if (pins[p.id]) return t("Manual", "手动标注");
+    if (p.estimate !== undefined)
+      return [t("IP estimate", "IP 估算"), p.estimate].filter(Boolean).join(" · ");
+    return p.kind === "region" ? t("Region center", "区域中心") : t("Reported", "设备上报");
+  }
+  const estimated = places.filter((p) => !pins[p.id] && p.estimate !== undefined);
+  const label = (p: Place) =>
+    [p.name, p.description, points.get(p.id) && coordinateLabel(points.get(p.id)!), originLabel(p)]
+      .filter(Boolean)
+      .join(" · ");
+  const actions = [
+    [
+      ChevronLeft,
+      t("Rotate west", "向西旋转"),
+      () => setCamera({ key, center: [lon - 45, lat], zoom }),
+      false,
+    ],
+    [
+      ChevronRight,
+      t("Rotate east", "向东旋转"),
+      () => setCamera({ key, center: [lon + 45, lat], zoom }),
+      false,
+    ],
+    [Minus, t("Zoom out", "缩小"), () => setCamera({ key, center, zoom: zoom / 2 }), zoom === 1],
+    [
+      Plus,
+      t("Zoom in", "放大"),
+      () => setCamera({ key, center: zoom === 1 ? (target ?? center) : center, zoom: zoom * 2 }),
+      zoom >= 16,
+    ],
+    [LocateFixed, t("Reset view", "恢复视角"), () => setCamera(undefined), false],
+  ] as const;
   return (
-    <div className="bg-accent-subtle flex min-h-48 flex-col items-center justify-center py-3">
-      <div className="relative w-full max-w-[430px]">
-        <svg
-          className="block w-full"
-          viewBox="0 0 400 300"
-          role="img"
-          aria-label={t("DERP regions on the globe", "DERP 区域分布地球仪")}
+    <div className="bg-accent-subtle relative flex min-w-0 flex-col items-center justify-center gap-2 px-3 py-4">
+      <div className="text-muted flex w-full flex-wrap items-center justify-between gap-2 px-1 text-xs">
+        <span>
+          {t("In view", "视野内")} {visible.length} / {places.length}
+        </span>
+        <button
+          type="button"
+          className="focus-ring text-accent hover:bg-surface flex min-h-11 items-center gap-1 rounded-md px-2 font-medium"
+          disabled={!places.length}
+          onClick={() => {
+            setEdit(missing[0]?.id ?? focus ?? places[0]?.id);
+            setError(false);
+          }}
         >
-          <circle
-            cx="200"
-            cy="145"
-            r="132"
-            stroke="var(--hp-accent)"
-            strokeOpacity=".14"
-            fill="none"
-          />
-          <circle
-            cx="200"
-            cy="145"
-            r={radius}
-            fill="var(--hp-surface)"
-            stroke="var(--hp-accent)"
-            strokeOpacity=".32"
-          />
-          <path d={grid} stroke="var(--hp-accent)" opacity=".14" strokeWidth=".7" fill="none" />
+          <MapPin className="size-4" />
+          {t("Locations", "标注位置")}
+          {missing.length > 0 && " · " + missing.length + t(" missing", " 个待定位")}
+        </button>
+      </div>
+      <svg
+        viewBox="0 0 360 312"
+        className="block w-full max-w-[420px]"
+        aria-label={t("Network geography", "网络节点地理分布")}
+      >
+        <defs>
+          <clipPath id={clip}>
+            <circle cx="180" cy="156" r={radius} />
+          </clipPath>
+        </defs>
+        <circle
+          cx="180"
+          cy="156"
+          r={radius + 6}
+          stroke="var(--hp-accent)"
+          strokeOpacity=".18"
+          fill="none"
+        />
+        <circle
+          cx="180"
+          cy="156"
+          r={radius}
+          fill="var(--hp-surface)"
+          stroke="var(--hp-accent)"
+          strokeOpacity=".5"
+        />
+        <g clipPath={`url(#${clip})`}>
           <path
-            d={dots}
+            d={coast}
+            fill="var(--hp-accent)"
+            fillOpacity=".26"
             stroke="var(--hp-accent)"
-            strokeWidth="2.5"
-            strokeLinecap="round"
-            opacity=".52"
+            strokeOpacity=".6"
+            strokeWidth=".55"
           />
-          {paths.map(
-            ({ end, ms }) =>
-              end && (
-                <path
-                  key={end === highlight ? "highlight" : end === home ? "home" : "comparison"}
-                  d={`M${start.x} ${start.y} Q${(start.x + end.x) / 2} ${Math.max(0, Math.min(start.y, end.y) - 82)} ${end.x} ${end.y}`}
-                  stroke={
-                    end === highlight
-                      ? "var(--hp-probe)"
-                      : end === home
-                        ? "var(--hp-warn)"
-                        : "var(--hp-ok)"
-                  }
-                  strokeWidth={end === highlight ? 3 : 2}
-                  strokeLinecap="round"
-                  fill="none"
-                  strokeDasharray={
-                    start.schematic || end.schematic || ms === undefined ? "5 4" : undefined
-                  }
-                />
-              ),
-          )}
-        </svg>
-        {showSource && (
-          <div className="text-(--hp-probe)">
-            <Marker point={start} active label={testLabel + " · " + sourceName}>
-              <p className="mb-2 font-semibold wrap-anywhere">{sourceName}</p>
-              {agentTest && <p className="mb-2">Agent · {timing(agentTest.ms)}</p>}
-              <ul className="max-h-[min(40vh,16rem)] space-y-1.5 overflow-y-auto overscroll-contain tabular-nums">
-                {rows.map((row) => (
-                  <li key={row.id} className="flex justify-between gap-3">
-                    <span className="wrap-anywhere">{name(row)}</span>
-                    <strong className="shrink-0">{latency(row)}</strong>
-                  </li>
-                ))}
-              </ul>
-            </Marker>
-          </div>
-        )}
-        {agentPoint && agentTest && (
-          <div className="text-accent">
-            <Marker point={agentPoint} active label={"Agent · " + timing(agentTest.ms)}>
-              <p className="text-muted mb-1 text-xs wrap-anywhere">{sourceName} ↔ Agent</p>
-              <strong className="text-lg tabular-nums">{timing(agentTest.ms)}</strong>
-            </Marker>
-          </div>
-        )}
-        <div className="text-ok">
-          {relays.map((point) => {
-            const { row } = point;
+          <path d={lines} stroke="var(--hp-accent)" opacity=".18" strokeWidth=".55" fill="none" />
+          {links.map((link) => {
+            const a = points.get(link.from),
+              b = points.get(link.to),
+              via = link.via ? points.get(link.via) : undefined;
+            if (!a || !b || (link.via && !via)) return null;
+            const d = path({ type: "LineString", coordinates: via ? [a, via, b] : [a, b] });
+            if (!d) return null;
+            const color =
+              link.type === "direct"
+                ? "var(--hp-ok)"
+                : link.type === "sample"
+                  ? "var(--hp-accent)"
+                  : "var(--hp-warn)";
             return (
-              <Marker
-                key={row.id}
-                point={point}
-                home={row.home}
-                active={row === selected || point === highlight}
-                label={[relayLabel, name(row), latency(row)].join(" · ")}
-              >
-                <p className="text-muted mb-1 text-xs wrap-anywhere">
-                  {sourceName} → {name(row)}
-                </p>
-                <strong className="text-lg tabular-nums">{latency(row)}</strong>
-                {row.v4 !== undefined && <p>IPv4 {timing(row.v4)}</p>}
-                {row.v6 !== undefined && <p>IPv6 {timing(row.v6)}</p>}
-              </Marker>
+              <path
+                key={link.to}
+                d={d}
+                stroke={color}
+                fill="none"
+                strokeWidth={link.to === focus ? 2.6 : 1.6}
+                strokeDasharray={link.type === "direct" ? undefined : "5 3"}
+              />
             );
           })}
-        </div>
+        </g>
+        {visible.map(({ place: p, point: [x, y] }) => {
+          const active = p.id === focus,
+            start = p.id === origin;
+          const color = start
+            ? "var(--hp-ink)"
+            : p.home
+              ? "var(--hp-warn)"
+              : p.kind === "device"
+                ? "var(--hp-ok)"
+                : "var(--hp-accent)";
+          const r = active || start ? 5 : 3;
+          return (
+            <g
+              key={p.id}
+              transform={`translate(${x},${y})`}
+              className="group cursor-pointer focus-visible:outline-none"
+              tabIndex={0}
+              role="button"
+              aria-label={label(p)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  onSelect(p.id);
+                }
+              }}
+              onClick={(event) => {
+                // Touch circles overlap in dense regions. Pick the closest real coordinate.
+                const matrix = event.currentTarget.ownerSVGElement?.getScreenCTM();
+                if (!matrix || !event.detail) {
+                  onSelect(p.id);
+                  return;
+                }
+                const cursor = new DOMPoint(event.clientX, event.clientY).matrixTransform(
+                  matrix.inverse(),
+                );
+                let best = p,
+                  distance = Infinity;
+                for (const { place, point } of visible) {
+                  const delta = Math.hypot(point[0] - cursor.x, point[1] - cursor.y);
+                  if (delta < distance) {
+                    best = place;
+                    distance = delta;
+                  }
+                }
+                onSelect(best.id);
+              }}
+            >
+              <title>{label(p)}</title>
+              <circle r={19} fill="transparent" />
+              <circle
+                r={r + 4}
+                fill="none"
+                stroke={color}
+                opacity={active ? 1 : 0}
+                className="group-hover:opacity-100 group-focus-visible:opacity-100"
+                strokeWidth="1.5"
+              />
+              {p.kind === "device" ? (
+                <rect
+                  x={-r}
+                  y={-r}
+                  width={r * 2}
+                  height={r * 2}
+                  rx="1.5"
+                  stroke="var(--hp-surface)"
+                  strokeWidth="1.2"
+                  fill={color}
+                />
+              ) : (
+                <circle r={r} fill={color} stroke="var(--hp-surface)" strokeWidth="1.2" />
+              )}
+            </g>
+          );
+        })}
+        {labels.map(({ place, point: [x, y] }, index) => {
+          const text =
+            Array.from(place.name).length > 14
+              ? Array.from(place.name).slice(0, 13).join("") + "…"
+              : place.name;
+          const above = index === 0 && y > 30;
+          const labelY = above ? y - 14 : y + 23;
+          const edgePair =
+            labels.length === 2 && (labels[0].point[1] <= 30 || labels[1].point[1] > 284);
+          return (
+            <text
+              key={place.id}
+              x={Math.min(260, Math.max(100, x))}
+              y={
+                edgePair && index === 1
+                  ? Math.min(304, Math.max(labels[0].point[1] + 42, labelY))
+                  : Math.min(284, labelY)
+              }
+              textAnchor="middle"
+              fill="var(--hp-fg)"
+              stroke="var(--hp-surface)"
+              strokeWidth="4"
+              paintOrder="stroke"
+              fontSize="12"
+              fontWeight="600"
+              pointerEvents="none"
+            >
+              {text}
+            </text>
+          );
+        })}
+      </svg>
+      <div className="text-fg flex gap-1">
+        {actions.map(([Icon, title, fn, disabled]) => (
+          <button
+            className={control}
+            key={title}
+            type="button"
+            title={title}
+            aria-label={title}
+            onClick={fn}
+            disabled={disabled}
+          >
+            <Icon className="size-4" />
+          </button>
+        ))}
       </div>
-      {(embedded || agentTest) && (
-        <div
-          className="mb-2 flex flex-wrap items-center justify-center gap-2 px-2 text-sm"
-          aria-live="polite"
-        >
-          <span className="h-0.5 w-5 rounded-full bg-(--hp-probe)" />
-          <span>{agentTest ? "Agent" : t("Headscale DERP", "Headscale 内置 DERP")}</span>
-          <strong className="tabular-nums">
-            {agentTest ? timing(agentTest.ms) : latency(embedded!)}
-          </strong>
+      {selected && (
+        <div className="w-full text-center text-xs" aria-live="polite">
+          <p className="truncate font-medium">
+            {selected.name} {selected.description}
+          </p>
+          <p className="text-muted mt-1 tabular-nums">
+            {target
+              ? coordinateLabel(target) + " · " + originLabel(selected)
+              : t("No coordinates · not mapped", "暂无坐标，未在球面标点")}
+          </p>
         </div>
       )}
-      {showSource && (
-        <div className="text-muted flex flex-wrap items-center justify-center gap-x-4 gap-y-1 px-2 text-xs">
-          {home && (
-            <span className="text-fg flex items-center gap-1.5 font-medium">
-              <Star className="text-warn size-3.5 fill-current" aria-hidden />
-              {t("Home DERP", "首选 DERP")} · {home.row.region?.code.toUpperCase() || home.row.id}
-            </span>
-          )}
-          {agentTest && (
-            <span className="flex items-center gap-1.5">
-              <span className="bg-accent size-2.5 rounded-full" />
-              Agent
-            </span>
-          )}
-          <span className="flex items-center gap-1.5">
-            <span className="bg-ok size-2.5 rounded-full" />
-            {relayLabel}
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="size-2.5 rounded-full bg-(--hp-probe)" />
-            {testLabel}
-          </span>
-          {(start.schematic || agentPoint?.schematic || relays.some((p) => p.schematic)) && (
-            <span>{t("Includes schematic positions", "含示意位置")}</span>
-          )}
+      {estimated.length > 0 && (
+        <div className="text-muted max-w-full text-center text-xs leading-relaxed">
+          {estimated
+            .filter((p) => p.id === origin && p.id !== focus)
+            .map((p) => (
+              <p className="wrap-anywhere" key={p.id}>
+                {p.name} · {originLabel(p)}
+              </p>
+            ))}
+          {t("IP estimates reflect network exits.", "IP 估算仅代表网络出口附近区域。")}{" "}
+          <a
+            className="text-accent underline underline-offset-2"
+            rel="noopener noreferrer"
+            target="_blank"
+            href="https://db-ip.com/"
+          >
+            IP Geolocation by DB-IP
+          </a>
         </div>
+      )}
+      {failed && (
+        <p role="alert" className="text-bad text-xs">
+          {t("Browser storage unavailable", "无法在此浏览器保存标注")}
+        </p>
+      )}
+      {current && (
+        <form
+          key={current.id}
+          className="bg-raised border-line shadow-overlay absolute inset-x-3 top-3 z-10 grid gap-3 rounded-lg border p-4 text-sm"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const form = new FormData(e.currentTarget);
+            const point = parsePin(String(form.get("lat") ?? ""), String(form.get("lon") ?? ""));
+            if (!point) {
+              setError(true);
+              return;
+            }
+            save(current.id, point);
+            setEdit(undefined);
+            onSelect(current.id);
+          }}
+        >
+          <div className="flex items-center justify-between">
+            <strong>{t("Mark location", "标注位置")}</strong>
+            <button
+              type="button"
+              className={control}
+              aria-label={t("Close", "关闭")}
+              onClick={() => setEdit(undefined)}
+            >
+              <X className="size-4" />
+            </button>
+          </div>
+          <select
+            className="bg-surface border-line-strong w-full min-w-0 rounded-md border p-2"
+            value={current.id}
+            aria-label={t("Place", "节点或区域")}
+            onChange={(e) => {
+              setEdit(e.target.value);
+              setError(false);
+            }}
+          >
+            {places.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name} · {points.get(p.id) ? originLabel(p) : t("Missing", "待定位")}
+              </option>
+            ))}
+          </select>
+          <div className="grid grid-cols-2 gap-2">
+            {(["lat", "lon"] as const).map((field, i) => (
+              <label key={field}>
+                {i ? t("Longitude", "经度") : t("Latitude", "纬度")}
+                <input
+                  className="bg-surface border-line-strong mt-1 w-full rounded-md border p-2"
+                  name={field}
+                  type="number"
+                  step="any"
+                  required
+                  min={i ? -180 : -90}
+                  max={i ? 180 : 90}
+                  defaultValue={points.get(current.id)?.[1 - i]}
+                />
+              </label>
+            ))}
+          </div>
+          <p className="text-muted text-xs leading-relaxed">
+            {t(
+              "Use WGS84 decimal degrees. South and west are negative. Saved only in this browser.",
+              "使用 WGS84 十进制度，南纬、西经填负数。仅保存到此浏览器。",
+            )}
+          </p>
+          {error && (
+            <span role="alert">{t("Invalid or missing coordinates", "坐标无效或缺失")}</span>
+          )}
+          <div className="flex flex-wrap justify-end gap-2">
+            {pins[current.id] && (
+              <Button
+                type="button"
+                onClick={() => {
+                  save(current.id);
+                  setEdit(undefined);
+                }}
+              >
+                {t("Clear pin", "清除标注")}
+              </Button>
+            )}
+            <Button type="submit" variant="primary">
+              {t("Save", "保存位置")}
+            </Button>
+          </div>
+        </form>
       )}
     </div>
   );

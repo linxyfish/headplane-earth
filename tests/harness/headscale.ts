@@ -113,6 +113,7 @@ export async function freePort() {
 
 export async function startHeadscale(options: {
   version: HeadscaleVersion;
+  diyImage?: string;
   // Labels the container `${HARNESS_LABEL}=${id}`.
   id: string;
   network?: tc.StartedNetwork;
@@ -171,6 +172,27 @@ export async function startHeadscale(options: {
     }),
     ...options.config,
   });
+  if (options.diyImage) {
+    // 0.30 rejects deprecated config keys at startup.
+    const values: Record<string, unknown> = config;
+    for (const key of [
+      "grpc_listen_addr",
+      "disable_check_updates",
+      "ephemeral_node_inactivity_timeout",
+      "tls_cert_path",
+      "tls_key_path",
+    ])
+      delete values[key];
+    values.check_updates = false;
+    if (tls)
+      values.tls = { cert_path: "/etc/headscale/tls.crt", key_path: "/etc/headscale/tls.key" };
+    const derp: Record<string, unknown> = config.derp;
+    delete derp.auto_update_enabled;
+    derp.refresh_interval = "0s";
+    const server: Record<string, unknown> = config.derp.server;
+    delete server.automatically_add_embedded_derp_region;
+    if (tls) server.add_region_to_map = true;
+  }
   const dns = {
     ...(config.dns as object),
     extra_records_path: "/etc/headscale/extra-records.json",
@@ -183,7 +205,9 @@ export async function startHeadscale(options: {
   // A fixed host port survives restarts, which Headplane's Docker
   // integration does after editing the config.
   async function start(port: number) {
-    let builder = new tc.GenericContainer(`headscale/headscale:${options.version}`)
+    let builder = new tc.GenericContainer(
+      options.diyImage ?? `headscale/headscale:${options.version}`,
+    )
       .withCommand(["serve"])
       .withExposedPorts({ container: containerPort, host: port })
       .withBindMounts([{ source: configDir, target: "/etc/headscale" }])
@@ -217,12 +241,16 @@ export async function startHeadscale(options: {
   const { port, container } = await startOnFreePort();
 
   async function createApiKey() {
-    const result = await container.exec(["headscale", "apikeys", "create", "-o", "json"]);
+    const result = await container.exec(
+      options.diyImage
+        ? ["headscale", "api", "keys", "create"]
+        : ["headscale", "apikeys", "create", "-o", "json"],
+    );
     if (result.exitCode !== 0) {
       throw new Error(`headscale apikeys create failed:\n${result.output}`);
     }
 
-    return JSON.parse(result.stdout) as string;
+    return options.diyImage ? result.stdout.trim() : (JSON.parse(result.stdout) as string);
   }
 
   return {

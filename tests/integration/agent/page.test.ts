@@ -81,7 +81,10 @@ describe.for(testedVersions())("embedded DERP on Headscale %s", (version) => {
   test.skipIf(version === "0.27.1")(
     "Machines separates peer timing from the embedded relay report",
     async () => {
-      await using tailnet = await createTailnet({ version });
+      await using tailnet = await createTailnet({
+        version,
+        diyImage: process.env.HP_TEST_DIY_IMAGE,
+      });
       await tailnet.node({ name: "laptop", user: "alice@" });
       const app = await tailnet.headplane({
         config: {

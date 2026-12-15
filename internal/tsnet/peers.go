@@ -30,6 +30,7 @@ func (s *TSAgent) FetchAllHostInfo(ctx context.Context) (map[string]json.RawMess
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 
+	observedAt := time.Now().UTC()
 	nodeMap := addressablePeers(stat)
 
 	result := make(map[string]json.RawMessage)
@@ -85,13 +86,12 @@ func (s *TSAgent) FetchAllHostInfo(ctx context.Context) (map[string]json.RawMess
 			// Relay is the home region even when the path to this peer is direct.
 			merged["RelayCode"] = peer.Relay
 			if peer.Active && peer != stat.Self {
+				merged["AgentObservedAt"] = observedAt
 				switch {
-				case peer.CurAddr != "":
-					merged["AgentPath"] = "direct"
 				case peer.PeerRelay != "":
 					merged["AgentPath"] = "peer"
-				case peer.Relay != "":
-					merged["AgentPath"] = "derp"
+				case peer.CurAddr != "":
+					merged["AgentPath"] = "direct"
 				}
 			}
 
@@ -132,9 +132,10 @@ func addressablePeers(stat *ipnstate.Status) map[key.NodePublic]*ipnstate.PeerSt
 
 // PeerTiming reports one disco reply. Keep endpoint addresses inside the Agent.
 type PeerTiming struct {
-	Millis   float64 `json:"ms"`
-	Path     string  `json:"path"`
-	RegionID int     `json:"regionId,omitempty"`
+	MeasuredAt time.Time `json:"measuredAt"`
+	Millis     float64   `json:"ms"`
+	Path       string    `json:"path"`
+	RegionID   int       `json:"regionId,omitempty"`
 }
 
 func (s *TSAgent) MeasurePeer(ctx context.Context, nodeKey string) (*PeerTiming, error) {
@@ -152,23 +153,42 @@ func (s *TSAgent) MeasurePeer(ctx context.Context, nodeKey string) (*PeerTiming,
 	if peer == nil || len(peer.TailscaleIPs) == 0 {
 		return nil, errors.New("peer unavailable")
 	}
-	reply, err := s.Lc.Ping(ctx, peer.TailscaleIPs[0], tailcfg.PingDisco)
-	if err != nil {
-		return nil, err
+	return probePeer(ctx, time.Second, func() (*ipnstate.PingResult, error) {
+		return s.Lc.Ping(ctx, peer.TailscaleIPs[0], tailcfg.PingDisco)
+	})
+}
+
+// Discovery can open a direct path after the first relayed response.
+// Keep the latest successful reply if later attempts time out.
+func probePeer(ctx context.Context, interval time.Duration, ping func() (*ipnstate.PingResult, error)) (*PeerTiming, error) {
+	var last *PeerTiming
+	for attempt := 0; attempt < 4; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+			case <-time.After(interval):
+			}
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		reply, err := ping()
+		if err != nil || reply == nil || reply.Err != "" || !(reply.LatencySeconds > 0) {
+			continue
+		}
+		last = &PeerTiming{Millis: reply.LatencySeconds * 1000, Path: "unknown", MeasuredAt: time.Now().UTC()}
+		switch {
+		case reply.PeerRelay != "":
+			last.Path = "peer"
+		case reply.DERPRegionID > 0:
+			last.Path, last.RegionID = "derp", reply.DERPRegionID
+		case reply.Endpoint != "":
+			last.Path = "direct"
+			return last, nil
+		}
 	}
-	if reply == nil || reply.Err != "" || reply.LatencySeconds <= 0 {
+	if last == nil {
 		return nil, errors.New("no peer response")
 	}
-	timing := &PeerTiming{Millis: reply.LatencySeconds * 1000}
-	switch {
-	case reply.PeerRelay != "":
-		timing.Path = "peer"
-	case reply.DERPRegionID > 0:
-		timing.Path, timing.RegionID = "derp", reply.DERPRegionID
-	case reply.Endpoint != "":
-		timing.Path = "direct"
-	default:
-		timing.Path = "unknown"
-	}
-	return timing, nil
+	return last, nil
 }

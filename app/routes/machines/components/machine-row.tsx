@@ -15,6 +15,7 @@ import type { NodeAccess } from "~/server/web/auth";
 import type { User } from "~/types";
 import { copyToClipboard } from "~/utils/copy";
 import { timing } from "~/utils/derp";
+import { recent } from "~/utils/derp-globe";
 import * as hinfo from "~/utils/host-info";
 import { useTranslation } from "~/utils/i18n";
 import { isNoExpiry, type PopulatedNode } from "~/utils/node-info";
@@ -70,7 +71,7 @@ export default function MachineRow({
   }, [magic, node.givenName, node.ipAddresses]);
 
   const testing = test?.testedSource === node.id;
-  const result = testing ? test?.response : undefined;
+  const result = test?.resultFor(test.pairKey(node.id));
   const sample = result?.ok && result.data?.nodeId === node.id ? result.data : undefined;
   function testLabel() {
     if (testing && test?.busy) return t("Testing…", "测速中…");
@@ -79,7 +80,8 @@ export default function MachineRow({
         ? t("Retry in 10s", "10 秒后重试")
         : t("Test failed · Retry", "测速失败 · 重试");
     }
-    if (!sample) return t("Test to Agent", "节点测速");
+    if (!sample || !recent(sample.measuredAt, test?.now ?? 0))
+      return t("Test to Agent", "节点测速");
     const path =
       sample.path === "direct"
         ? t("Direct", "直连")

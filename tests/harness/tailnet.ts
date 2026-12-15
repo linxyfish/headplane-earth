@@ -10,6 +10,7 @@ import { type NodeOptions, startNode, startPendingNode } from "./node";
 import { type HeadscaleVersion, LATEST_HEADSCALE } from "./versions";
 
 export interface TailnetOptions {
+  diyImage?: string;
   version?: HeadscaleVersion;
   policy?: string | object;
   headscaleConfig?: Record<string, unknown>;
@@ -28,6 +29,7 @@ export async function createTailnet(options: TailnetOptions = {}) {
     id,
     network,
     config: options.headscaleConfig,
+    diyImage: options.diyImage,
     records: options.records,
     policyFile: options.policyFile,
     tls: true,

@@ -130,6 +130,7 @@ export interface HostInfo {
   /** Home relay from PeerStatus, also available when NetInfo is omitted. */
   RelayCode?: string;
   /** Only set for recent traffic as observed by the Agent. */
+  AgentObservedAt?: string;
   AgentPath?: "direct" | "peer" | "derp";
 
   /** Opaque hash of the most recent list of tailnet services (indicates config updates) */

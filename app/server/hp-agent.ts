@@ -18,6 +18,7 @@ import { headscaleErrorMessage } from "./headscale/api/error-client";
 
 type ProbeError = "busy" | "unavailable" | "failed";
 interface PeerTiming {
+  measuredAt?: string;
   ms: number;
   path: "direct" | "derp" | "peer" | "unknown";
   regionId?: number;

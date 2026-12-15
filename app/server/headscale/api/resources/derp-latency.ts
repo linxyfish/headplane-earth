@@ -5,7 +5,24 @@ import log from "~/utils/log";
 import { isDataWithApiError } from "../error-client";
 import type { Transport } from "../transport";
 
+// A malformed optional position must not discard the entire latency map.
+const location = v.optional(
+  v.fallback(
+    v.optional(
+      v.object({
+        latitude: v.pipe(v.number(), v.finite(), v.minValue(-90), v.maxValue(90)),
+        longitude: v.pipe(v.number(), v.finite(), v.minValue(-180), v.maxValue(180)),
+        source: v.picklist(["reported", "ip"]),
+        city: v.optional(v.string()),
+        country: v.optional(v.string()),
+      }),
+    ),
+    undefined,
+  ),
+);
+
 const report = v.object({
+  location,
   nodeKey: v.pipe(v.string(), v.regex(/^nodekey:[a-f0-9]{64}$/)),
   homeDerp: v.pipe(v.number(), v.integer(), v.minValue(0)),
   latency: v.optional(
@@ -18,9 +35,11 @@ const report = v.object({
 });
 
 const response = v.object({
+  peerPing: v.optional(v.boolean(), false),
   nodes: v.array(report),
   regions: v.array(
     v.object({
+      location,
       id: v.pipe(v.number(), v.integer(), v.minValue(1)),
       code: v.string(),
       name: v.string(),
@@ -33,8 +52,9 @@ const response = v.object({
 });
 
 export function parseDerpReports(input: unknown) {
-  const { nodes, regions } = v.parse(response, input);
+  const { nodes, regions, peerPing } = v.parse(response, input);
   return {
+    peerPing,
     regions,
     reports: Object.fromEntries(nodes.map(({ nodeKey, ...data }) => [nodeKey, data])),
   };

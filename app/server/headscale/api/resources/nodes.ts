@@ -1,3 +1,5 @@
+import * as v from "valibot";
+
 import type { Machine } from "~/types";
 
 import type { Capabilities } from "../capabilities";
@@ -13,7 +15,22 @@ interface RawMachine extends Omit<Machine, "tags"> {
 // When enabling expiry we set it to 180 days, following Tailscale.
 export const KEY_EXPIRY_DAYS = 180;
 
+export function parsePeerPing(input: unknown, sourceId: string, targetId: string) {
+  return v.parse(
+    v.object({
+      sourceId: v.literal(sourceId),
+      targetId: v.literal(targetId),
+      path: v.picklist(["direct", "derp", "peer-relay", "unknown"]),
+      latencyMs: v.pipe(v.number(), v.finite(), v.gtValue(0)),
+      derpRegionId: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1))),
+      measuredAt: v.pipe(v.string(), v.isoTimestamp()),
+    }),
+    input,
+  );
+}
+
 export interface NodeApi {
+  ping(sourceId: string, targetId: string): Promise<ReturnType<typeof parsePeerPing>>;
   list(): Promise<Machine[]>;
   get(id: string): Promise<Machine>;
   delete(id: string): Promise<void>;
@@ -44,6 +61,15 @@ export function makeNodeApi(
   }
 
   const api: NodeApi = {
+    async ping(sourceId, targetId) {
+      const result = await transport.request<unknown>({
+        method: "POST",
+        path: `v1/node/${encodeURIComponent(sourceId)}/ping/${encodeURIComponent(targetId)}`,
+        apiKey,
+        signal: AbortSignal.timeout(16_000),
+      });
+      return parsePeerPing(result, sourceId, targetId);
+    },
     list: async () => {
       const { nodes } = await transport.request<{ nodes: RawMachine[] }>({
         method: "GET",

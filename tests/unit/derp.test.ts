@@ -1,8 +1,16 @@
 import { expect, test } from "vitest";
 
 import { parseDerpReports } from "~/server/headscale/api/resources/derp-latency";
+import { parsePeerPing } from "~/server/headscale/api/resources/nodes";
 import { coordinates, regionSamples } from "~/utils/derp";
-import { globeMarkers, projection } from "~/utils/derp-globe";
+import {
+  mapPoint,
+  cameraCenter,
+  visiblePoint,
+  projection,
+  parsePin,
+  recent,
+} from "~/utils/derp-globe";
 
 test("home relay is independent of fastest relay and preserves both IP families", () => {
   const rows = regionSamples([], {
@@ -62,45 +70,98 @@ test("malformed timestamps and invalid relay timings cannot enter the live repor
   }
 });
 
+test("IP locations survive the report parser but cannot replace supplied coordinates", () => {
+  const nodeKey = "nodekey:" + "a".repeat(64);
+  const estimate = {
+    source: "ip",
+    latitude: 22.32,
+    longitude: 114.17,
+    city: "Hong Kong",
+    country: "HK",
+  };
+  const { reports, regions } = parseDerpReports({
+    nodes: [{ nodeKey, homeDerp: 999, location: estimate }],
+    regions: [
+      {
+        id: 999,
+        code: "myderp",
+        name: "Private",
+        servers: 1,
+        noMeasure: false,
+        latitude: 0,
+        longitude: 0,
+        location: estimate,
+      },
+    ],
+  });
+  expect(mapPoint(0, 0, regions[0].location)).toEqual({
+    point: [114.17, 22.32],
+    estimate: "Hong Kong, HK",
+  });
+  expect(mapPoint(35, 139, reports[nodeKey].location)).toEqual({ point: [139, 35] });
+  expect(mapPoint(undefined, undefined, reports[nodeKey].location)).toEqual({
+    point: [114.17, 22.32],
+    estimate: "Hong Kong, HK",
+  });
+  expect(
+    mapPoint(undefined, undefined, { source: "ip", latitude: 100, longitude: 1 }).point,
+  ).toBeUndefined();
+});
+
 test("missing or invalid coordinates are not placed on the equator", () => {
   expect(coordinates(0, 0)).toBeUndefined();
   expect(coordinates(92, 10)).toBeUndefined();
   expect(coordinates(0, 15)).toEqual({ lat: 0, lon: 15 });
 });
 
-test("the test source and private relays remain distinct without coordinates or measurements", () => {
-  const rows = regionSamples([], { HomeDERP: 999, NetInfo: { DERPLatency: { "4-v4": 0.023 } } });
-  const { source, relays } = globeMarkers(projection(0, 0), rows);
-  expect(relays.map((marker) => marker.row.id)).toEqual([4, 999]);
-  const points = [source, ...relays];
-  expect(points.every((point) => point.schematic)).toBe(true);
-  expect(new Set(points.map((point) => [point.x, point.y].join())).size).toBe(3);
+test("missing or far-side locations stay off the map and nearby cities keep their coordinates", () => {
+  const view = projection([0, 0]);
+  expect(visiblePoint(view, undefined)).toBeUndefined();
+  expect(visiblePoint(view, [170, 10])).toBeUndefined();
+  for (const loc of [
+    [10, 10],
+    [10.01, 10],
+    [10, 10],
+  ] as [number, number][]) {
+    const point = visiblePoint(view, loc)!;
+    const [lon, lat] = view.invert!(point)!;
+    expect(lon).toBeCloseTo(loc[0], 6);
+    expect(lat).toBeCloseTo(loc[1], 6);
+  }
 });
 
-test("co-located and far-side relays stay accessible without moving a visible relay", () => {
-  const region = {
-    code: "test",
-    name: "Test",
-    latitude: 10,
-    longitude: 10,
-    servers: 1,
-    noMeasure: false,
+test("a transpacific path focuses the short arc across the date line", () => {
+  const a: [number, number] = [139.65, 35.6764],
+    b: [number, number] = [-122.416, 37.7775];
+  const center = cameraCenter(a, b);
+  expect(Math.abs(center[0])).toBeGreaterThan(150);
+  const view = projection(center);
+  expect(visiblePoint(view, a)![0]).toBeLessThan(visiblePoint(view, b)![0]);
+});
+
+test("manual positions never coerce blank or invalid inputs to zero", () => {
+  expect(parsePin("", "121")).toBeUndefined();
+  expect(parsePin("-90.1", "121")).toBeUndefined();
+  expect(parsePin("31.2", "121.5")).toEqual([121.5, 31.2]);
+});
+
+test("stale or undated connection evidence is never live", () => {
+  const now = Date.parse("2026-12-15T00:03:00Z");
+  expect(recent(undefined, now)).toBe(false);
+  expect(recent("2026-12-15T00:00:00Z", now)).toBe(false);
+  expect(recent("2026-12-15T00:02:50Z", now)).toBe(true);
+});
+
+test("peer probes reject reversed pairs, unknown path names and invalid latencies", () => {
+  const reply = {
+    sourceId: "1",
+    targetId: "2",
+    path: "direct",
+    latencyMs: 19,
+    measuredAt: "2026-12-15T00:00:00Z",
   };
-  const rows = regionSamples([
-    { ...region, id: 1 },
-    { ...region, id: 2 },
-    { ...region, id: 3, longitude: 170 },
-  ]);
-  const project = projection(0, 0);
-  const location = coordinates(10, 10);
-  const { source, relays, agentPoint } = globeMarkers(project, rows, location, { location });
-  expect(relays[0]).toMatchObject({ ...project(10, 10), schematic: false });
-  expect(relays[2]).toMatchObject({ schematic: true, row: { id: 3 } });
-  expect(agentPoint?.schematic).toBe(true);
-  const points = [source, ...relays, agentPoint!];
-  for (const [i, point] of points.entries()) {
-    for (const other of points.slice(i + 1)) {
-      expect(Math.hypot(point.x - other.x, point.y - other.y)).toBeGreaterThanOrEqual(20);
-    }
-  }
+  expect(() => parsePeerPing(reply, "2", "1")).toThrow();
+  for (const bad of [{ path: "udp" }, { latencyMs: 0 }, { measuredAt: "" }])
+    expect(() => parsePeerPing({ ...reply, ...bad }, "1", "2")).toThrow();
+  expect(parsePeerPing({ ...reply, path: "peer-relay" }, "1", "2").path).toBe("peer-relay");
 });
