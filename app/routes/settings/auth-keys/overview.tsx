@@ -119,11 +119,12 @@ export async function loader({ request, context }: Route.LoaderArgs) {
     user,
     preAuthKeys: preAuthKeys.map((key) => ({
       ...key,
-      expired: new Date(key.expiration).getTime() <= now,
+      expired: key.expiration !== null && Date.parse(key.expiration) <= now,
     })),
   }));
 
   return {
+    canDelete: Boolean(api.preAuthKeys.delete),
     access: canGenerateAny || canGenerateOwn,
     currentHeadscaleUserId: isUserPrincipal(principal) ? principal.user.headscaleUserId : undefined,
     currentSubject: isUserPrincipal(principal) ? principal.user.subject : undefined,
@@ -147,6 +148,7 @@ export default function Page({
     users,
     url,
     access,
+    canDelete,
     selfServiceOnly,
     currentHeadscaleUserId,
     currentSubject,
@@ -155,6 +157,7 @@ export default function Page({
   const { t } = useTranslation();
   const statusOptions = [
     { value: "active", label: t("Active", "有效") },
+    { value: "used", label: t("Used", "已使用") },
     { value: "expired", label: t("Expired", "已过期") },
     { value: "reusable", label: t("Reusable", "可重复使用") },
     { value: "ephemeral", label: t("Ephemeral", "临时") },
@@ -174,18 +177,20 @@ export default function Page({
       : []),
   ];
 
+  // Deleting the last key for a user removes their filter option too.
+  const activeUser = userOptions.some(({ value }) => value === selectedUser) ? selectedUser : null;
   const filteredKeys = useMemo(() => {
     return keys
       .filter(({ user }) => {
-        if (selectedUser === null) {
+        if (activeUser === null) {
           return true;
         }
 
-        if (selectedUser === TAG_ONLY) {
+        if (activeUser === TAG_ONLY) {
           return user === null;
         }
 
-        return user?.id === selectedUser;
+        return user?.id === activeUser;
       })
       .flatMap(({ preAuthKeys }) => preAuthKeys)
       .filter((key) => {
@@ -198,12 +203,14 @@ export default function Page({
             return key.reusable;
           case "expired":
             return key.expired;
+          case "used":
+            return key.used && !key.reusable;
           case "active":
-            return !key.expired;
+            return !key.expired && (!key.used || key.reusable);
         }
       })
       .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
-  }, [keys, selectedUser, status]);
+  }, [keys, activeUser, status]);
 
   return (
     <>
@@ -250,6 +257,14 @@ export default function Page({
           )}
         </Callout>
       )}
+      {allKeys.length > 0 && !allKeys.some((key) => key.editVersion) && (
+        <p className="text-muted mb-4 text-sm">
+          {t(
+            "Editing requires a Headscale DIY server with auth key updates enabled.",
+            "如需编辑原密钥，请升级到支持密钥修改的 Headscale DIY 服务端。",
+          )}
+        </p>
+      )}
       {allKeys.length === 0 ? (
         <p className="text-muted text-sm">{t("No auth keys yet.", "暂无认证密钥。")}</p>
       ) : (
@@ -260,7 +275,7 @@ export default function Page({
                 label={t("User", "用户")}
                 onChange={setSelectedUser}
                 options={userOptions}
-                value={selectedUser}
+                value={activeUser}
               />
             )}
             <FilterDropdown
@@ -281,19 +296,17 @@ export default function Page({
               {t("No keys match these filters.", "没有符合筛选条件的密钥。")}
             </p>
           ) : (
-            <Table>
-              <thead>
+            <Table className="max-sm:block max-sm:min-w-0">
+              <thead className="max-sm:sr-only">
                 <tr>
                   <TableHeader>{t("Key", "密钥")}</TableHeader>
                   <TableHeader>{t("User", "用户")}</TableHeader>
                   <TableHeader>{t("Expires", "到期时间")}</TableHeader>
                   <TableHeader>{t("Created", "创建时间")}</TableHeader>
-                  <TableHeader className="w-20">
-                    <span className="sr-only">{t("Actions", "操作")}</span>
-                  </TableHeader>
+                  <TableHeader className="w-px text-right">{t("Actions", "操作")}</TableHeader>
                 </tr>
               </thead>
-              <TableBody>
+              <TableBody className="max-sm:block">
                 {filteredKeys.map((key) => {
                   // Headscale reports some users by email instead of id.
                   // https://github.com/juanfont/headscale/issues/2520
@@ -302,7 +315,15 @@ export default function Page({
                     return null;
                   }
 
-                  return <AuthKeyRow authKey={key} key={key.id} user={user} />;
+                  return (
+                    <AuthKeyRow
+                      authKey={key}
+                      key={key.id}
+                      user={user}
+                      canDelete={canDelete}
+                      selfServiceOnly={selfServiceOnly}
+                    />
+                  );
                 })}
               </TableBody>
             </Table>

@@ -2,11 +2,13 @@
 
 ## Upgrading
 
+- To edit auth keys in place, upgrade the Headscale DIY server to a build with auth key updates. Older servers continue to offer the operations they support.
 - If UDP port `52232` is already in use, set `integration.agent.udp_port` to a free port or use `0` to keep automatic selection. Remove any bind mount that replaces the bundled agent before switching to it.
 
 ## Changes
 
-- After creating an auth key, download a MikroTik RouterOS script to register a container with Headscale. The script detects storage on the router and installs at the disk root without requiring a disk name. Choose a compatible private image or the official Tailscale client.
+- In Settings → Auth keys, delete a key after confirmation or edit an active key's description, expiration, tags and device options on a compatible server. Existing devices keep their settings.
+- After creating an auth key, download a MikroTik RouterOS script to register a container with Headscale. The script detects storage and accepts the official Tailscale client from Docker Hub, a mirror or an offline archive.
 
 - Enable `headscale.auto_probe` on one Headplane instance to measure paths between online devices every 30 seconds in batches. Traffic paths shows the latest probe latency separately from forwarded bytes, even without an Agent or an open browser.
 
@@ -19,6 +21,9 @@
 - The optional `update-headplane.sh` script checks for a new image on the configured Compose tag and updates Headplane without restarting Headscale.
 
 ## Fixes
+
+- MikroTik setup keeps UDP port 41641 stable across source NAT. To let one peer initiate a direct connection, enter its public IPv4 address and the receiving WAN interface. Upgrading a running client with a random port restarts that container once.
+- MikroTik setup checks the client image and its startup command before attaching credentials. It can migrate a stopped legacy Headscale server container that failed with exit status 255 and now checks that the node comes online.
 
 - Machine details now show unreported network checks as Unknown. Compatible Headscale DIY servers supply individual checks and the preferred relay even when the Agent has no network information.
 - Agent sync gives newly registered temporary nodes time to connect before cleanup, preventing Browser SSH sessions from disappearing during startup.

@@ -12,6 +12,16 @@ export interface CreatePreAuthKeyOptions {
   aclTags: string[] | null;
 }
 
+export interface UpdatePreAuthKeyOptions {
+  id: string;
+  editVersion: string;
+  description: string;
+  expiration: string | null;
+  reusable: boolean;
+  ephemeral: boolean;
+  aclTags: string[];
+}
+
 export interface PreAuthKeyApi {
   /**
    * List every pre-auth key on the server. Only present when
@@ -25,6 +35,8 @@ export interface PreAuthKeyApi {
   create(opts: CreatePreAuthKeyOptions): Promise<PreAuthKey>;
 
   expire(key: PreAuthKey): Promise<void>;
+  delete?: (id: string) => Promise<void>;
+  update(opts: UpdatePreAuthKeyOptions): Promise<void>;
 }
 
 export function makePreAuthKeyApi(
@@ -56,6 +68,15 @@ export function makePreAuthKeyApi(
       return preAuthKey;
     },
 
+    update: async (opts) => {
+      await transport.request({
+        method: "PUT",
+        path: "v1/preauthkey",
+        apiKey,
+        body: { ...opts },
+      });
+    },
+
     expire: async (key) => {
       if (capabilities.preAuthKeysHaveStableIds) {
         await transport.request({
@@ -79,6 +100,9 @@ export function makePreAuthKeyApi(
   };
 
   if (capabilities.preAuthKeysHaveStableIds) {
+    api.delete = async (id) => {
+      await transport.request({ method: "DELETE", path: "v1/preauthkey", apiKey, query: { id } });
+    };
     api.listAll = async () => {
       const { preAuthKeys } = await transport.request<{
         preAuthKeys: PreAuthKey[];

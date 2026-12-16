@@ -7,7 +7,10 @@ export interface PreAuthKey {
   reusable: boolean;
   ephemeral: boolean;
   used: boolean;
-  expiration: string;
+  expiration: string | null;
+  description?: string;
+  /** Present only on servers that support in-place updates. */
+  editVersion?: string;
   createdAt: string;
   aclTags: string[];
 }

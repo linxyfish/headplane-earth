@@ -1,14 +1,13 @@
 import ActionDialog from "~/components/action-dialog";
 import { RemoveButton } from "~/components/section";
-import type { PreAuthKey, User } from "~/types";
+import type { PreAuthKey } from "~/types";
 import { useTranslation } from "~/utils/i18n";
 
 interface ExpireAuthKeyProps {
   authKey: PreAuthKey;
-  user: User;
 }
 
-export default function ExpireAuthKey({ authKey, user }: ExpireAuthKeyProps) {
+export default function ExpireAuthKey({ authKey }: ExpireAuthKeyProps) {
   const { t } = useTranslation();
   return (
     <ActionDialog
@@ -16,7 +15,7 @@ export default function ExpireAuthKey({ authKey, user }: ExpireAuthKeyProps) {
         "The key stops working for new devices right away.",
         "此密钥将立即停止接受新设备。",
       )}
-      fields={{ key_id: authKey.id, user_id: user.id }}
+      fields={{ key_id: authKey.id, user_id: authKey.user?.id ?? "" }}
       intent="expire"
       isDestructive
       submitLabel={t("Expire key", "设为过期")}

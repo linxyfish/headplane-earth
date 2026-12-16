@@ -147,7 +147,7 @@ for (const version of testedVersions()) {
           used: false,
           aclTags: ["tag:ci"],
         });
-        expect(new Date(key.expiration).getTime()).toBeCloseTo(expiration.getTime(), -3);
+        expect(new Date(key.expiration!).getTime()).toBeCloseTo(expiration.getTime(), -3);
 
         await api.preAuthKeys.create({
           user: (await api.users.create({ name: unique("otherkeys") })).id,
@@ -178,6 +178,21 @@ for (const version of testedVersions()) {
         } else {
           expect(listed.key).toBe(key.key);
         }
+      });
+
+      test.runIf(hasStableKeyIds)("deleting a key removes only that ID", async () => {
+        const user = await api.users.create({ name: unique("deletekeys") });
+        const options = {
+          user: user.id,
+          reusable: false,
+          ephemeral: false,
+          expiration: null,
+          aclTags: null,
+        };
+        const first = await api.preAuthKeys.create(options);
+        const second = await api.preAuthKeys.create(options);
+        await api.preAuthKeys.delete!(first.id);
+        expect((await api.preAuthKeys.listForUser(user.id)).map((k) => k.id)).toEqual([second.id]);
       });
 
       test("a key without an expiration gets the zero time", async () => {
@@ -220,7 +235,7 @@ for (const version of testedVersions()) {
 
         await api.preAuthKeys.expire(key);
         const listed = (await api.preAuthKeys.listForUser(user.id)).find((k) => k.id === key.id)!;
-        expect(new Date(listed.expiration).getTime()).toBeLessThanOrEqual(Date.now());
+        expect(new Date(listed.expiration!).getTime()).toBeLessThanOrEqual(Date.now());
       });
 
       test.runIf(hasStableKeyIds)("tag-only keys have no user and show up in listAll", async () => {

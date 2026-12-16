@@ -117,3 +117,63 @@ Members can't manage machines at all, linked or not.
 
 Auth keys that auditors and viewers create for themselves can't carry tags,
 since a tag would give the machine that tag's access in the policy.
+
+## Managing auth keys
+
+Open **Settings → Auth keys**. The default **Active** filter excludes expired
+keys and spent single-use keys. Choose **Used** or **Expired** to clean them up.
+
+- Choose **Edit** on a compatible Headscale DIY server. Set a description,
+  change whether the key is reusable or creates ephemeral devices, and keep
+  the current expiration or set a new lifetime starting now. Roles that can
+  manage all keys can also disable expiration and edit tags. A tag-only key
+  must keep at least one tag. Define tags in the policy's `tagOwners` when
+  using a policy.
+- Choose **Expire** to stop new registrations and keep the key in the list.
+- Choose **Delete** and confirm to remove the key on Headscale 0.28 or later.
+  A referenced ephemeral key may be retained internally as revoked.
+
+Edits preserve the key's secret and user. Anyone holding the original secret
+can register with the new permissions. Expire or delete a compromised key.
+Already registered devices retain their settings. Auditors and viewers can
+manage only their linked user's untagged keys. To avoid overwriting another
+edit, reload the list if the server reports a conflict.
+
+### Enroll a MikroTik router
+
+Enable containers on RouterOS 7.24 or later. Create a single-use key for a
+persistent device and open **MikroTik RouterOS setup** in the confirmation dialog.
+Check the Headscale URL, then download the script. Keep both copies private.
+
+Use Docker Hub or mirror the exact `tailscale/tailscale:v1.104.1` image at the
+registry shown in the dialog. For an offline CHR install, upload the single-platform
+`linux/amd64` image to Files as `tailscale-amd64.tar`. The archive takes priority
+over the registry. The installer checks the client image ID and native command
+before attaching the key. It leaves registry settings unchanged.
+
+Upload `headscale.rsc` and run `/import file-name=headscale.rsc`. Check for
+`Headscale online` and the node address, verify `mikrotik` in Machines, then
+delete both script copies. Only the container joins the network in userspace mode.
+
+The installer sets the client's UDP port to `41641` and adds a source NAT rule
+for that socket before the first masquerade rule. An older running client restarts
+once to pick up the setting. Subsequent imports preserve its key and state.
+
+To allow a peer to initiate a connection, select **Allow an incoming UDP
+connection from one peer** on the receiving router. Enter the WAN interface and
+the peer's public IPv4 address. The installer forwards UDP 41641 from that
+address and preserves the source address for the container. It leaves the
+forward filter and upstream firewall unchanged. If the peer's public IP changes,
+update the source address in both `hp-ts-direct-in` and `hp-ts-direct-peer`.
+A conflicting rule stops the import. Turning off this option in a new download
+leaves previously installed inbound rules in place.
+
+Use `tailscale ping` in the container to check the peer path. A public endpoint
+in the response indicates a direct path. DERP remains available as a fallback.
+
+For the stopped legacy
+`headscale:latest` installation with a missing `containerboot`, the script keeps
+the old container as `hp-old-headscale` with autostart disabled. It reuses the
+existing key, state and network when the server URL matches. If the previous
+key expired before registration, update `TS_AUTHKEY` in the `hp-ts` environment
+list. Other conflicting installations require manual review.

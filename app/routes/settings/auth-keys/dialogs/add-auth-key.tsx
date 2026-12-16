@@ -6,15 +6,14 @@ import Button from "~/components/button";
 import Callout from "~/components/callout";
 import CodeBlock from "~/components/code-block";
 import { DialogDescription, DialogTitle } from "~/components/dialog";
-import Link from "~/components/link";
 import NumberInput from "~/components/number-input";
 import Select from "~/components/select";
 import { SwitchField } from "~/components/switch";
-import TokenList from "~/components/token-list";
 import type { User } from "~/types";
 import { useTranslation } from "~/utils/i18n";
 import { getUserDisplayName, sortUsersByDisplayName } from "~/utils/user";
 
+import { AuthKeySwitches, AuthKeyTags } from "./auth-key-fields";
 import MikroTikSetup from "./mikrotik-setup";
 
 interface AddAuthKeyProps {
@@ -108,7 +107,6 @@ interface AuthKeyFieldsProps {
 function AuthKeyFields({ users, selfServiceOnly, currentUser }: AuthKeyFieldsProps) {
   const { t } = useTranslation();
   const [isTagOnly, setIsTagOnly] = useState(false);
-  const [tags, setTags] = useState<string[]>([]);
 
   if (selfServiceOnly && !currentUser) {
     return (
@@ -160,24 +158,7 @@ function AuthKeyFields({ users, selfServiceOnly, currentUser }: AuthKeyFieldsPro
             required
           />
         ))}
-      {!selfServiceOnly && (
-        <>
-          {tags.map((tag) => (
-            <input key={tag} name="tags" type="hidden" value={tag} />
-          ))}
-          <TokenList
-            emptyText={
-              isTagOnly ? t("Add at least one tag", "请至少添加一个标签") : t("No tags", "无标签")
-            }
-            label={t("Tags", "标签")}
-            normalize={(value) => (value.startsWith("tag:") ? value : `tag:${value}`)}
-            onChange={setTags}
-            placeholder="tag:server"
-            validate={(value) => /^tag:\S+$/.test(value)}
-            values={tags}
-          />
-        </>
-      )}
+      {!selfServiceOnly && <AuthKeyTags isTagOnly={isTagOnly} />}
       <NumberInput
         defaultValue={90}
         label={t("Expires after (days)", "有效期（天）")}
@@ -186,23 +167,7 @@ function AuthKeyFields({ users, selfServiceOnly, currentUser }: AuthKeyFieldsPro
         name="expiry"
         required
       />
-      <SwitchField
-        description={t("The key can sign in more than one device.", "此密钥可以登录多台设备。")}
-        label={t("Reusable", "可重复使用")}
-        name="reusable"
-      />
-      <SwitchField
-        description={
-          <>
-            {t("Devices are removed once they go offline.", "设备离线后会自动移除。")}{" "}
-            <Link external styled to="https://tailscale.com/kb/1111/ephemeral-nodes">
-              {t("Docs", "文档")}
-            </Link>
-          </>
-        }
-        label={t("Ephemeral", "临时")}
-        name="ephemeral"
-      />
+      <AuthKeySwitches />
     </>
   );
 }

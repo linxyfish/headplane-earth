@@ -56,7 +56,7 @@ describe("auth key expiry", () => {
 
     expect(statusOf(result)).toBe(200);
     const [key] = await keysFor(alice);
-    const days = Math.round((new Date(key.expiration).getTime() - Date.now()) / 86_400_000);
+    const days = Math.round((new Date(key.expiration!).getTime() - Date.now()) / 86_400_000);
     expect(days).toBe(365_000);
   });
 
@@ -117,7 +117,7 @@ describe("self-service auth keys", () => {
 
     expect(statusOf(await expire(cookie, { key_id: key.id, user_id: alice.id }))).toBe(200);
     const [expired] = await keysFor(alice);
-    expect(new Date(expired.expiration).getTime()).toBeLessThanOrEqual(Date.now());
+    expect(new Date(expired.expiration!).getTime()).toBeLessThanOrEqual(Date.now());
   });
 
   test("a viewer can't expire someone else's key by naming their own user", async () => {
@@ -128,6 +128,61 @@ describe("self-service auth keys", () => {
     const cookie = await signInAsAlice();
     expect(statusOf(await expire(cookie, { key_id: key.id, user_id: alice.id }))).toBe(404);
     expect((await keysFor(bob))[0].expiration).toBe(key.expiration);
+  });
+
+  test("delete and update verify the key's actual owner, including tag-only keys", async () => {
+    const { cookie: admin } = await app.signIn("admin");
+    const viewer = await signInAsAlice();
+    await create(admin, { user_id: bob.id });
+    await create(admin, { tags: tag });
+    const [other] = await keysFor(bob);
+    const [tagged] = await tagOnlyKeys();
+    for (const intent of ["delete", "update"]) {
+      const form = { intent, edit_version: "old", description: "", expiry_mode: "keep" };
+      const attempt = (key_id: string, user_id: string) =>
+        app.call(action, "/settings/auth-keys", {
+          as: viewer,
+          form: { ...form, key_id, user_id },
+        });
+      expect(statusOf(await attempt(other.id, alice.id))).toBe(404);
+      expect(statusOf(await attempt(other.id, bob.id))).toBe(403);
+      expect(statusOf(await attempt(tagged.id, ""))).toBe(403);
+    }
+    expect(statusOf(await expire(admin, { key_id: tagged.id }))).toBe(200);
+    expect(
+      statusOf(
+        await app.call(action, "/settings/auth-keys", {
+          as: admin,
+          form: { intent: "delete", key_id: tagged.id },
+        }),
+      ),
+    ).toBe(200);
+    expect(await tagOnlyKeys()).toEqual([]);
+    expect(await keysFor(bob)).toEqual([other]);
+  });
+
+  test("unsupported edits leave the original key usable and the owner can delete it", async () => {
+    const as = await signInAsAlice();
+    await create(as, { user_id: alice.id });
+    const [key] = await keysFor(alice);
+    const fields = { key_id: key.id, user_id: alice.id };
+    const result = await app.call(action, "/settings/auth-keys", {
+      as,
+      form: {
+        ...fields,
+        intent: "update",
+        description: "test",
+        expiry_mode: "keep",
+        edit_version: "fake",
+      },
+    });
+    expect(statusOf(result)).toBe(400);
+    expect(await keysFor(alice)).toEqual([key]);
+    const remove = () =>
+      app.call(action, "/settings/auth-keys", { as, form: { ...fields, intent: "delete" } });
+    expect(statusOf(await remove())).toBe(200);
+    expect(await keysFor(alice)).toEqual([]);
+    expect(statusOf(await remove())).toBe(404);
   });
 
   test("a viewer only sees their own user and keys", async () => {
