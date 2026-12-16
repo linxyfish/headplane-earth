@@ -6,6 +6,8 @@
 
 ## Changes
 
+- After creating an auth key, download a MikroTik RouterOS script to register a container with Headscale. The script detects storage on the router and installs at the disk root without requiring a disk name. Choose a compatible private image or the official Tailscale client.
+
 - Enable `headscale.auto_probe` on one Headplane instance to measure paths between online devices every 30 seconds in batches. Traffic paths shows the latest probe latency separately from forwarded bytes, even without an Agent or an open browser.
 
 - Machines and machine details show recent traffic paths separately from active tests. Compatible embedded DERP servers report forwarded bytes. The Agent accepts optional client samples over tailnet TCP port 52319.

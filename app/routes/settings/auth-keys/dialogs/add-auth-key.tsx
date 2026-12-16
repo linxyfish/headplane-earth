@@ -15,6 +15,8 @@ import type { User } from "~/types";
 import { useTranslation } from "~/utils/i18n";
 import { getUserDisplayName, sortUsersByDisplayName } from "~/utils/user";
 
+import MikroTikSetup from "./mikrotik-setup";
+
 interface AddAuthKeyProps {
   users: User[];
   url: string;
@@ -80,6 +82,7 @@ export default function AddAuthKey({
           <CodeBlock>{key}</CodeBlock>
           <p className="text-muted">{t("Register a device with it:", "使用以下命令注册设备")}</p>
           <CodeBlock>{`tailscale up --login-server=${url} --authkey ${key}`}</CodeBlock>
+          <MikroTikSetup authKey={key} url={url} />
         </>
       )}
       title={t("Create auth key", "创建认证密钥")}

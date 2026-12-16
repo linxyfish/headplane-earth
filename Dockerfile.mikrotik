@@ -1,0 +1,6 @@
+# Add a RouterOS client entry point without changing the default Headscale server.
+# Use a server-only base tag or digest to avoid layering successive builds.
+ARG HEADSCALE_IMAGE=docker-hk.aab.icu/headscale@sha256:f081bc3fe3e030fec21d0701645c65f2c4432087c24539b1404577f5bbf2d2d3
+FROM tailscale/tailscale:v1.104.1 AS client
+FROM ${HEADSCALE_IMAGE}
+COPY --from=client /usr/local/bin/containerboot /usr/local/bin/tailscale /usr/local/bin/tailscaled /usr/local/bin/
