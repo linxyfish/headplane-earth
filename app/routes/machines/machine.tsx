@@ -16,6 +16,7 @@ import {
   requestApiContext,
 } from "~/server/context";
 import {
+  probeResource,
   derpResource,
   nodesResource,
   trafficResource,
@@ -76,12 +77,21 @@ export async function loader({ request, params, context }: Route.LoaderArgs) {
   ]);
   const stats = lookup.status === "fulfilled" ? lookup.value : undefined;
   const [enhancedNode] = mapNodes([node], stats);
-  const samples = await headscaleLiveStore.get(trafficResource(), api);
+  const [samples, probes] = await Promise.all([
+    headscaleLiveStore.get(trafficResource(), api),
+    headscaleLiveStore.get(probeResource(), api),
+  ]);
   const reports =
     derp.status === "fulfilled" && typeof derp.value.data !== "string"
       ? derp.value.data
       : undefined;
-  const traffic = trafficSnapshot(mapNodes(nodes), reports?.forwarded, samples.data ?? undefined);
+  const traffic = trafficSnapshot(
+    mapNodes(nodes),
+    reports?.forwarded,
+    samples.data ?? undefined,
+    probes.data,
+    agents?.agentNodeKey(),
+  );
   traffic.rows = traffic.rows.filter(
     (r) => r.sourceKey === node.nodeKey || r.targetKey === node.nodeKey,
   );

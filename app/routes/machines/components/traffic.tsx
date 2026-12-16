@@ -5,7 +5,12 @@ import Button from "~/components/button";
 import { timing, type DerpRegion } from "~/utils/derp";
 import { recent, mapPoint } from "~/utils/derp-globe";
 import { useTranslation } from "~/utils/i18n";
-import { activeTraffic, type TrafficSnapshot, type TrafficRow } from "~/utils/traffic";
+import {
+  activeTraffic,
+  forwardedBytes,
+  type TrafficSnapshot,
+  type TrafficRow,
+} from "~/utils/traffic";
 
 import type { useLatencyTest } from "./derp-panel";
 import Globe, { type MapLink, type Place } from "./globe";
@@ -27,6 +32,7 @@ function regionOf(row: TrafficRow, regions: DerpRegion[]) {
   return regions.find((r) => (row.regionId ? r.id === row.regionId : r.code === row.relayCode));
 }
 function rowID(r: TrafficRow) {
+  if (r.probeMs !== undefined) return "probe/" + [r.sourceKey, r.targetKey].sort().join("/");
   return [r.sourceKey, r.targetKey, r.regionId ?? "sample"].join("/");
 }
 function TrafficList({
@@ -49,11 +55,12 @@ function TrafficList({
     <div className="border-line max-h-80 overflow-y-auto border-y">
       {!rows.length && (
         <p className="text-muted py-6 text-center text-sm">
-          {t("No recent traffic observed. Path unknown.", "暂无近期流量观测，路径未知。")}
+          {t("No recent traffic or probe results.", "最近 60 秒内暂无流量或探测结果。")}
         </p>
       )}
       {rows.map((r) => {
-        const verified = !!r.regionId;
+        const scheduled = r.probeMs !== undefined;
+        const verified = !scheduled && !!r.regionId;
         const probe = test?.resultFor(r.sourceKey + "/" + r.targetKey);
         const rtt =
           probe?.ok &&
@@ -80,12 +87,14 @@ function TrafficList({
               : r.path === "peer"
                 ? "text-purple-800 dark:text-purple-300"
                 : "text-muted";
-        const Icon = verified ? ArrowRight : ArrowLeftRight;
-        const source = verified
-          ? t("DERP forwarded · 60 s", "中继转发 · 60 秒")
-          : r.sourceKey === agentKey
-            ? t("Agent sample", "Agent 采样")
-            : t("Client sample", "客户端采样");
+        const Icon = verified || scheduled ? ArrowRight : ArrowLeftRight;
+        const source = scheduled
+          ? t("Scheduled probe", "定时探测")
+          : verified
+            ? t("DERP forwarded · 60 s", "中继转发 · 60 秒")
+            : r.sourceKey === agentKey
+              ? t("Agent sample", "Agent 采样")
+              : t("Client sample", "客户端采样");
         const info = (
           <>
             <span className="flex min-w-0 flex-1 flex-col gap-1">
@@ -93,13 +102,13 @@ function TrafficList({
                 <span>{names.get(r.sourceKey)}</span>
                 <Icon
                   className="text-muted size-4 shrink-0"
-                  aria-label={verified ? t("to", "到") : t("and", "与")}
+                  aria-label={verified || scheduled ? t("to", "到") : t("and", "与")}
                 />
                 <span>{names.get(r.targetKey)}</span>
               </span>
               <span className="text-muted text-xs">
-                {source} · {formatBytes(r.bytes)}
-                {rtt && " · " + t("Probe RTT ", "探测延迟 ") + rtt}
+                {source} · {r.probeMs !== undefined ? timing(r.probeMs) : formatBytes(r.bytes)}
+                {rtt && " · " + t("Manual RTT ", "手动探测 ") + rtt}
               </span>
             </span>
             <span className="flex max-w-[48%] flex-col gap-1 text-right [overflow-wrap:anywhere]">
@@ -134,14 +143,35 @@ function TrafficList({
 }
 function Coverage({ snapshot: s }: { snapshot: TrafficSnapshot }) {
   const { t } = useTranslation();
+  const probeStatus = {
+    off: t("Scheduled probes off", "定时探测已关闭"),
+    pending: t("Preparing scheduled probes", "正在准备定时探测"),
+    running: t("Scheduled probes every 30 s, in batches", "定时探测已开启，每 30 秒分批探测"),
+    waiting: t("Waiting for two online devices", "定时探测等待至少两台设备在线"),
+    "no-key": t("Scheduled probes need a server API key", "定时探测需要配置服务端 API 密钥"),
+    "no-results": t(
+      "No recent probe replies. Check connectivity and access rules.",
+      "定时探测暂无结果，请检查连通性和访问规则。",
+    ),
+    unavailable: t(
+      "Scheduled probes will retry when Headscale is reachable",
+      "定时探测暂不可用，将自动重试",
+    ),
+    unsupported: t("Headscale lacks peer probes", "当前 Headscale 不支持节点互测"),
+  }[s.autoProbe];
   return (
     <div className="text-muted space-y-1 text-xs leading-relaxed">
+      <p className="text-fg font-medium">{probeStatus}</p>
       <p>
         {[
           s.embedded
             ? t("Embedded DERP enabled", "已接入内置 DERP")
             : t("No embedded DERP data", "未接入内置 DERP"),
-          s.agent ? t("Agent connected", "Agent 已连接") : t("Agent unavailable", "Agent 未接入"),
+          s.agentOffline
+            ? t("Agent offline in Headscale", "Agent 在 Headscale 中离线")
+            : s.agent
+              ? t("Agent connected", "Agent 已连接")
+              : t("Agent unavailable", "Agent 未接入"),
           s.listening
             ? t("Client reports enabled", "可接收客户端上报")
             : t("Client receiver unavailable", "客户端上报未启用"),
@@ -149,8 +179,8 @@ function Coverage({ snapshot: s }: { snapshot: TrafficSnapshot }) {
       </p>
       <p>
         {t(
-          "Arrows show forwarded bytes. Two-way samples show the latest change in both counters and the path at sample time. Do not add them together.",
-          "单箭头表示实际转发量。双箭头表示最近一次收发增量和采样时的路径，两类数据可能重叠。",
+          "Probes show the path and round-trip time. Only embedded DERP forwarding counts towards the byte total.",
+          "探测显示当时的路径和往返延迟。转发量只统计内置 DERP 实际转发的字节。",
         )}
       </p>
     </div>
@@ -215,7 +245,7 @@ export default function Traffic({
       links.push({ from: r.sourceKey, to: r.targetKey, type: r.path, via });
     }
   }
-  const total = rows.reduce((n, r) => n + (r.regionId ? r.bytes : 0), 0);
+  const total = forwardedBytes(rows);
   return (
     <>
       <Globe
@@ -284,8 +314,8 @@ export default function Traffic({
         <Coverage snapshot={snapshot} />
         <p className="text-muted text-xs leading-relaxed">
           {t(
-            "For paths between other devices, run hp-paths on one endpoint. Use the probe tab for a separate latency test.",
-            "要查看其他设备间的直连，在任意一端运行 hp-paths。测延迟请切换到「主动探测」。",
+            "For byte counts on direct paths between other devices, run hp-paths on one endpoint.",
+            "要查看其他设备间直连的实际收发字节数，可在任意一端运行 hp-paths。",
           )}
         </p>
       </div>

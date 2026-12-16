@@ -30,8 +30,12 @@ export function parsePeerPing(input: unknown, sourceId: string, targetId: string
 }
 
 export interface NodeApi {
-  ping(sourceId: string, targetId: string): Promise<ReturnType<typeof parsePeerPing>>;
-  list(): Promise<Machine[]>;
+  ping(
+    sourceId: string,
+    targetId: string,
+    signal?: AbortSignal,
+  ): Promise<ReturnType<typeof parsePeerPing>>;
+  list(signal?: AbortSignal): Promise<Machine[]>;
   get(id: string): Promise<Machine>;
   delete(id: string): Promise<void>;
   register(user: string, key: string): Promise<Machine>;
@@ -61,19 +65,21 @@ export function makeNodeApi(
   }
 
   const api: NodeApi = {
-    async ping(sourceId, targetId) {
+    async ping(sourceId, targetId, signal) {
+      const timeout = AbortSignal.timeout(16_000);
       const result = await transport.request<unknown>({
         method: "POST",
         path: `v1/node/${encodeURIComponent(sourceId)}/ping/${encodeURIComponent(targetId)}`,
         apiKey,
-        signal: AbortSignal.timeout(16_000),
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       });
       return parsePeerPing(result, sourceId, targetId);
     },
-    list: async () => {
+    list: async (signal) => {
       const { nodes } = await transport.request<{ nodes: RawMachine[] }>({
         method: "GET",
         path: "v1/node",
+        signal,
         apiKey,
       });
       return nodes.map(normalize);

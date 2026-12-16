@@ -1,4 +1,5 @@
 import log from "~/utils/log";
+import type { ProbeSnapshot } from "~/utils/traffic";
 
 import type { AgentManager } from "../hp-agent";
 import type { HeadscaleClient } from "./api";
@@ -47,6 +48,12 @@ export const derpResource = defineResource("derp", {
   fetch: (api) => api.derpReports(),
 });
 
+export function probeResource(probes?: { snapshot(): ProbeSnapshot }) {
+  return defineResource("probes", {
+    pollInterval: 5000,
+    fetch: async () => probes?.snapshot(),
+  });
+}
 export function trafficResource(agent?: AgentManager) {
   return defineResource("traffic", {
     pollInterval: 5000,
@@ -124,7 +131,8 @@ export function createLiveStore(resources: ResourceDefinition<unknown>[]): LiveS
     }
 
     // Neither optional reports nor local Agent samples establish Headscale reachability.
-    if (resource !== derpResource && resource.key !== "traffic") setReachable(true);
+    if (resource !== derpResource && resource.key !== "traffic" && resource.key !== "probes")
+      setReachable(true);
     const json = JSON.stringify(data);
     const previousJson = serializedCache.get(resource.key);
 

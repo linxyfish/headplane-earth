@@ -26,6 +26,7 @@ import {
   requestApiContext,
 } from "~/server/context";
 import {
+  probeResource,
   derpResource,
   nodesResource,
   trafficResource,
@@ -66,11 +67,12 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   const writablePermission = auth.can(principal, Capabilities.write_machines);
 
   const { api } = await getRequestApi(request);
-  const [nodesSnap, usersSnap, { data: latency }, samples] = await Promise.all([
+  const [nodesSnap, usersSnap, { data: latency }, samples, probes] = await Promise.all([
     headscaleLiveStore.get(nodesResource, api),
     headscaleLiveStore.get(usersResource, api),
     headscaleLiveStore.get(derpResource, api),
     headscaleLiveStore.get(trafficResource(), api),
+    headscaleLiveStore.get(probeResource(), api),
   ]);
   const nodes = nodesSnap.data;
   const users = usersSnap.data;
@@ -92,7 +94,13 @@ export async function loader({ request, context }: Route.LoaderArgs) {
 
   return {
     reportRegions: reports?.regions,
-    traffic: trafficSnapshot(populatedNodes, reports?.forwarded, samples.data ?? undefined),
+    traffic: trafficSnapshot(
+      populatedNodes,
+      reports?.forwarded,
+      samples.data ?? undefined,
+      probes.data,
+      agents?.agentNodeKey(),
+    ),
     peerPing: reports?.peerPing ?? false,
     reportsUnavailable: latency === "unavailable",
     agent: agentSync

@@ -36,15 +36,41 @@ interface Device {
   online: boolean;
   expired: boolean;
 }
-export type TrafficRow = v.InferOutput<typeof sample> & { regionId?: number };
-export function trafficSnapshot(nodes: Device[], relay?: Forward[], agent?: AgentTraffic) {
+type ByteRow = v.InferOutput<typeof sample> & { regionId?: number; probeMs?: never };
+export type ProbeRow = Omit<ByteRow, "bytes" | "probeMs"> & { probeMs: number; bytes?: never };
+export type ProbeSnapshot = {
+  status:
+    | "off"
+    | "no-key"
+    | "pending"
+    | "unsupported"
+    | "unavailable"
+    | "running"
+    | "waiting"
+    | "no-results";
+  rows: ProbeRow[];
+};
+export type TrafficRow = ByteRow | ProbeRow;
+export function forwardedBytes(rows: TrafficRow[]) {
+  return rows.reduce((total, r) => total + (r.regionId && r.bytes !== undefined ? r.bytes : 0), 0);
+}
+export function trafficSnapshot(
+  nodes: Device[],
+  relay?: Forward[],
+  agent?: AgentTraffic,
+  probes?: ProbeSnapshot,
+  agentKey?: string,
+) {
   const allowed = new Set(nodes.filter((n) => n.online && !n.expired).map((n) => n.nodeKey));
   const rows: TrafficRow[] = [
     ...(agent?.traffic ?? []),
+    ...(probes?.rows ?? []),
     ...(relay ?? []).map((r) => ({ ...r, path: "derp" as const })),
   ];
   return {
     embedded: relay !== undefined,
+    autoProbe: probes?.status ?? "off",
+    agentOffline: !!agentKey && !allowed.has(agentKey),
     agent: !!agent,
     listening: !!agent?.listening,
     rows: rows.filter(

@@ -9,10 +9,12 @@ import { loadIntegration } from "./config/integration";
 import { createDbClient } from "./db/client.server";
 import { disabled, enabled, type Feature } from "./feature";
 import { createHeadscale, type HeadscaleClient } from "./headscale/api";
+import { createAutoProbes } from "./headscale/auto-probe";
 import { loadHeadscaleConfig } from "./headscale/config-loader";
 import {
   createLiveStore,
   derpResource,
+  probeResource,
   trafficResource,
   nodesResource,
   usersResource,
@@ -84,7 +86,12 @@ export async function createAppContext(config: HeadplaneConfig) {
   });
 
   const oidc = buildOidc(config, headscaleApiKey);
+  const probes = createAutoProbes(
+    config.headscale.auto_probe === true,
+    headscaleApiKey ? headscale.client(headscaleApiKey) : undefined,
+  );
   const hsLive = createLiveStore([
+    probeResource(probes),
     nodesResource,
     usersResource,
     derpResource,
@@ -106,6 +113,8 @@ export async function createAppContext(config: HeadplaneConfig) {
     disposers.push(() => agents.value.dispose());
   }
 
+  disposers.push(() => probes.dispose());
+
   async function apiForRequest(
     request: Request,
   ): Promise<{ principal: Principal; api: HeadscaleClient }> {
@@ -116,6 +125,7 @@ export async function createAppContext(config: HeadplaneConfig) {
 
   function startServices() {
     auth.start();
+    probes.start();
   }
 
   async function dispose() {
@@ -138,6 +148,7 @@ export async function createAppContext(config: HeadplaneConfig) {
     auth,
     oidc,
     hsLive,
+    probes,
     hs,
     integration,
     apiForRequest,

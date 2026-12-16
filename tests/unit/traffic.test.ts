@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 
 import { parseDerpReports } from "~/server/headscale/api/resources/derp-latency";
-import { activeTraffic, trafficSnapshot } from "~/utils/traffic";
+import { activeTraffic, forwardedBytes, trafficSnapshot } from "~/utils/traffic";
 const now = Date.parse("2026-12-16T01:00:00Z");
 const sourceKey = "nodekey:" + "a".repeat(64),
   targetKey = "nodekey:" + "b".repeat(64);
@@ -36,4 +36,29 @@ test("keep relay evidence separate from later client samples, expire and reject 
   expect(activeTraffic(snap, now + 60000)).toEqual([]);
   expect(activeTraffic(snap, now - 10000)).toEqual([]);
   expect(trafficSnapshot([{ ...nodes[0], expired: true }, nodes[1]], [row]).rows).toEqual([]);
+});
+
+test("a scheduled DERP probe never adds to forwarded bytes, expires and respects offline filtering", () => {
+  const probe = {
+    sourceKey,
+    targetKey,
+    probeMs: 12.5,
+    regionId: 999,
+    path: "derp" as const,
+    observedAt: row.observedAt,
+  };
+  const probes = { status: "running" as const, rows: [probe] };
+  const snap = trafficSnapshot(nodes, [row], undefined, probes);
+  expect(activeTraffic(snap, now)).toContainEqual(probe);
+  expect(forwardedBytes(snap.rows)).toBe(500);
+  expect(activeTraffic(snap, now + 60000)).toEqual([]);
+  const offline = trafficSnapshot(
+    [{ ...nodes[0], online: false }, nodes[1]],
+    [],
+    { traffic: [], listening: true },
+    probes,
+    sourceKey,
+  );
+  expect(offline.agentOffline).toBe(true);
+  expect(offline.rows).toEqual([]);
 });
