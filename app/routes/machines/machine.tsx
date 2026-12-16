@@ -15,18 +15,25 @@ import {
   headscaleLiveStoreContext,
   requestApiContext,
 } from "~/server/context";
-import { derpResource, nodesResource, usersResource } from "~/server/headscale/live-store";
+import {
+  derpResource,
+  nodesResource,
+  trafficResource,
+  usersResource,
+} from "~/server/headscale/live-store";
 import { Capabilities } from "~/server/web/roles";
 import { machineConnectivity } from "~/utils/derp";
 import { getOSInfo, getTSVersion } from "~/utils/host-info";
 import { useTranslation } from "~/utils/i18n";
 import { extractTagOwnerTags, isNoExpiry, mapNodes, sortAssignableTags } from "~/utils/node-info";
 import { toastClientAction } from "~/utils/toast";
+import { trafficSnapshot } from "~/utils/traffic";
 import { getUserDisplayName, isTaggedDevicesUser } from "~/utils/user";
 
 import type { Route } from "./+types/machine";
 import { mapTagsToComponents, uiTagsForNode } from "./components/machine-row";
 import MenuOptions from "./components/menu";
+import { DeviceTraffic } from "./components/traffic";
 import Routes from "./dialogs/routes";
 import { machineAction } from "./machine-actions";
 
@@ -69,10 +76,16 @@ export async function loader({ request, params, context }: Route.LoaderArgs) {
   ]);
   const stats = lookup.status === "fulfilled" ? lookup.value : undefined;
   const [enhancedNode] = mapNodes([node], stats);
+  const samples = await headscaleLiveStore.get(trafficResource(), api);
   const reports =
     derp.status === "fulfilled" && typeof derp.value.data !== "string"
       ? derp.value.data
       : undefined;
+  const traffic = trafficSnapshot(mapNodes(nodes), reports?.forwarded, samples.data ?? undefined);
+  traffic.rows = traffic.rows.filter(
+    (r) => r.sourceKey === node.nodeKey || r.targetKey === node.nodeKey,
+  );
+  const keys = new Set(traffic.rows.flatMap((r) => [r.sourceKey, r.targetKey]));
   const connectivity = machineConnectivity(
     reports?.reports[node.nodeKey],
     reports?.regions ?? [],
@@ -98,6 +111,11 @@ export async function loader({ request, params, context }: Route.LoaderArgs) {
     policyTags: extractTagOwnerTags(policy),
     magic,
     node: enhancedNode,
+    traffic,
+    peers: nodes
+      .filter((n) => keys.has(n.nodeKey))
+      .map(({ nodeKey, givenName }) => ({ nodeKey, givenName })),
+    regions: reports?.regions ?? [],
     stats: stats?.[enhancedNode.nodeKey],
     connectivity,
     supportsNodeOwnerChange: supportsNodeOwnerChange,
@@ -120,6 +138,9 @@ export default function Page({
     magic,
     agent,
     stats,
+    traffic,
+    peers,
+    regions,
     connectivity: { netInfo, relay },
     existingTags,
     policyTags,
@@ -360,6 +381,17 @@ export default function Page({
             />
           ) : undefined}
         </SettingList>
+      </Section>
+      <Section
+        title={t("Traffic paths", "流量路径")}
+        description={t("Activity observed during the last minute.", "最近 60 秒内观测到的连接。")}
+      >
+        <DeviceTraffic
+          snapshot={traffic}
+          nodes={peers}
+          regions={regions}
+          agentKey={agent?.nodeKey}
+        />
       </Section>
       <Section
         title={t("Connectivity", "网络连接")}

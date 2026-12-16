@@ -1,5 +1,6 @@
 import log from "~/utils/log";
 
+import type { AgentManager } from "../hp-agent";
 import type { HeadscaleClient } from "./api";
 import { isConnectionError } from "./api/error-client";
 
@@ -46,6 +47,12 @@ export const derpResource = defineResource("derp", {
   fetch: (api) => api.derpReports(),
 });
 
+export function trafficResource(agent?: AgentManager) {
+  return defineResource("traffic", {
+    pollInterval: 5000,
+    fetch: async () => (await agent?.traffic()) ?? null,
+  });
+}
 export const usersResource = defineResource("users", {
   pollInterval: 15_000,
   fetch: (api) => api.users.list(),
@@ -116,8 +123,8 @@ export function createLiveStore(resources: ResourceDefinition<unknown>[]): LiveS
       throw error;
     }
 
-    // The optional latency endpoint handles its own failures and negative cache.
-    if (resource !== derpResource) setReachable(true);
+    // Neither optional reports nor local Agent samples establish Headscale reachability.
+    if (resource !== derpResource && resource.key !== "traffic") setReachable(true);
     const json = JSON.stringify(data);
     const previousJson = serializedCache.get(resource.key);
 

@@ -6,10 +6,12 @@ import { createInterface } from "node:readline";
 
 import { inArray, notInArray, sql } from "drizzle-orm";
 import { NodeSQLiteDatabase } from "drizzle-orm/node-sqlite";
+import * as v from "valibot";
 
 import { HostInfo, type Machine } from "~/types";
 import type { DerpMap, DerpSnapshot } from "~/utils/derp";
 import log from "~/utils/log";
+import { agentSnapshot, type AgentTraffic } from "~/utils/traffic";
 
 import { HeadplaneConfig } from "./config/config-schema";
 import { hostInfo } from "./db/schema";
@@ -39,6 +41,7 @@ export interface AgentManager {
   lastUpdated(nodeKeys: string[]): Promise<Record<string, Date>>;
   agentNodeKey(): string | undefined;
   derp(): DerpSnapshot | undefined;
+  traffic(): Promise<AgentTraffic | undefined>;
   measureDerp(): Promise<"ok" | ProbeError>;
   measurePeer(nodeKey: string): Promise<PeerTiming | ProbeError>;
   triggerSync(): Promise<void>;
@@ -46,6 +49,7 @@ export interface AgentManager {
 }
 
 interface AgentOutput {
+  pathSupport?: boolean;
   peer?: PeerTiming;
   derp?: DerpMap;
   self: string;
@@ -444,6 +448,8 @@ export async function createAgentManager(
 
   let derp: DerpSnapshot | undefined;
   let nextProbe = 0;
+  let pathSupport = false;
+  let lastTraffic: AgentTraffic | undefined;
 
   type Probe = "netcheck" | `peer ${string}`;
 
@@ -464,7 +470,7 @@ export async function createAgentManager(
     }
   }
 
-  async function exchange(child: ChildProcess, command: Probe | "sync") {
+  async function exchange(child: ChildProcess, command: Probe | "sync" | "traffic") {
     let line: string;
     try {
       line = await withTimeout(
@@ -544,6 +550,8 @@ export async function createAgentManager(
       }
 
       await replacePreviousNode(self.id, nodes);
+      pathSupport = output.pathSupport === true;
+      if (!pathSupport || state.selfKey !== output.self) lastTraffic = undefined;
 
       consecutiveErrors = 0;
       restartDelayMs = MIN_RESTART_DELAY_MS;
@@ -671,6 +679,22 @@ export async function createAgentManager(
     },
 
     derp: () => derp,
+    async traffic() {
+      if (!proc || disposed || !pathSupport || !state.selfKey) return;
+      if (isSyncing) return lastTraffic;
+      isSyncing = true;
+      try {
+        const output = JSON.parse(await exchange(proc, "traffic")) as AgentOutput;
+        if (output.self !== state.selfKey) return;
+        lastTraffic = v.parse(agentSnapshot, output);
+        return lastTraffic;
+      } catch (error) {
+        log.debug("agent", "Traffic snapshot failed: %s", String(error));
+        return undefined;
+      } finally {
+        releaseAgent();
+      }
+    },
     async measureDerp() {
       if (!derp?.regions.length) return "unavailable";
       const output = await probe("netcheck");

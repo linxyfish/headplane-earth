@@ -14,6 +14,7 @@ export interface NodeOptions {
   routes?: string[];
   exitNode?: boolean;
   tailscaleVersion?: string;
+  forceDerp?: boolean;
 }
 
 // The tailnet a node joins.
@@ -63,7 +64,10 @@ async function startDaemon(target: Target, options: NodeOptions) {
       "--statedir=/var/lib/tailscale",
       `--socket=${SOCKET}`,
     ])
-    .withEnvironment({ SSL_CERT_FILE: "/etc/ssl/harness.pem" })
+    .withEnvironment({
+      SSL_CERT_FILE: "/etc/ssl/harness.pem",
+      ...(options.forceDerp ? { TS_DEBUG_ALWAYS_USE_DERP: "true" } : {}),
+    })
     .withCopyContentToContainer([{ content: target.caCert, target: "/etc/ssl/harness.pem" }])
     .withStartupTimeout(30_000)
     .start();

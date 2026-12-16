@@ -23,11 +23,13 @@ describe.for(testedVersions())("the agent page on Headscale %s", (version) => {
   let workDir: string;
 
   beforeAll(async () => {
-    headscale = await startHeadscale({ version, id: `agent-page-${process.pid}` });
+    // Use the harness's embedded DERP instead of fetching a public map during setup.
+    headscale = await startHeadscale({ version, tls: true, id: `agent-page-${process.pid}` });
     workDir = await mkdtemp(join(tmpdir(), "hp-agent-page-"));
     app = await createTestApp({
       headscale: { url: headscale.url, apiKey: headscale.apiKey },
       config: {
+        headscale: { tls_cert_path: headscale.certPath },
         integration: {
           agent: {
             enabled: true,
@@ -44,7 +46,7 @@ describe.for(testedVersions())("the agent page on Headscale %s", (version) => {
   afterAll(async () => {
     await app?.dispose();
     await headscale?.stop();
-    await rm(workDir, { recursive: true, force: true });
+    if (workDir) await rm(workDir, { recursive: true, force: true });
   });
 
   test.runIf(version === "0.27.1")("explains the agent needs a newer Headscale", async () => {
@@ -76,6 +78,85 @@ describe.for(testedVersions())("the agent page on Headscale %s", (version) => {
     expect(synced).toMatchObject({ success: true });
   });
 });
+
+test.runIf(process.env.HP_TEST_DIY_IMAGE)(
+  "Traffic binds the reporting peer to its tailnet identity and records actual DERP bytes separately",
+  async () => {
+    await using net = await createTailnet({ diyImage: process.env.HP_TEST_DIY_IMAGE });
+    const source = await net.node({ name: "reporter", user: "alice@" });
+    const target = await net.node({ name: "other", user: "alice@", forceDerp: true });
+    const app = await net.headplane({
+      config: {
+        integration: {
+          agent: {
+            enabled: true,
+            executable_path: workerBinary,
+            work_dir: await tempDir(),
+            tailscale_netns: false,
+          },
+        },
+      },
+    });
+    const { cookie: as } = await app.signIn("owner");
+    const read = async () =>
+      (await app.call(machines, "/machines", { as })) as Awaited<ReturnType<typeof machines>>;
+    const page = await waitFor("agent receiver", async () => {
+      const p = await read();
+      expect(p.traffic.listening).toBe(true);
+      return p;
+    });
+    const self = page.nodes.find((n) => n.nodeKey === page.agent?.nodeKey)!;
+    const from = page.nodes.find((n) => n.id === source.id)!;
+    const to = page.nodes.find((n) => n.id === target.id)!;
+    const ip = self.ipAddresses.find((i) => i.includes("."))!;
+    await target.tailscale([
+      "ping",
+      "--tsmp",
+      "--c=1",
+      "--timeout=8s",
+      from.ipAddresses.find((i) => i.includes("."))!,
+    ]);
+    await source.tailscale(["ping", "--c=5", "--timeout=3s", ip]);
+    const post = async (data: Record<string, unknown>) => {
+      const body = JSON.stringify([data]);
+      const req = [
+        "POST /v1/paths HTTP/1.1",
+        "Host: agent",
+        "Connection: close",
+        "Content-Type: application/json",
+        "Content-Length: " + body.length,
+        "",
+        body,
+      ].join("\r\n");
+      return source.exec([
+        "sh",
+        "-c",
+        'mkfifo /tmp/http-$$; exec 3<>/tmp/http-$$; printf %s "$1" >&3; timeout 12 tailscale nc "$2" 52319 <&3',
+        "sh",
+        req,
+        ip,
+      ]);
+    };
+    const sample = { targetKey: to.nodeKey, bytes: 500, path: "direct" };
+    expect(await post({ ...sample, sourceKey: self.nodeKey })).toContain("400 Bad Request");
+    expect(await post(sample)).toContain("204 No Content");
+    await waitFor("agent sample and embedded relay evidence", async () => {
+      const { traffic } = await read();
+      expect(traffic.rows).toContainEqual(
+        expect.objectContaining({ ...sample, sourceKey: from.nodeKey }),
+      );
+      expect(traffic.rows).toContainEqual(
+        expect.objectContaining({
+          sourceKey: to.nodeKey,
+          targetKey: from.nodeKey,
+          path: "derp",
+          regionId: 999,
+          bytes: expect.any(Number),
+        }),
+      );
+    });
+  },
+);
 
 describe.for(testedVersions())("embedded DERP on Headscale %s", (version) => {
   test.skipIf(version === "0.27.1")(

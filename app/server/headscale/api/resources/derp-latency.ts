@@ -1,6 +1,7 @@
 import * as v from "valibot";
 
 import log from "~/utils/log";
+import { parseForwarded } from "~/utils/traffic";
 
 import { isDataWithApiError } from "../error-client";
 import type { Transport } from "../transport";
@@ -55,6 +56,7 @@ const report = v.object({
 });
 
 const response = v.object({
+  forwarded: v.optional(v.unknown()),
   peerPing: v.optional(v.boolean(), false),
   nodes: v.array(report),
   regions: v.array(
@@ -72,8 +74,9 @@ const response = v.object({
 });
 
 export function parseDerpReports(input: unknown) {
-  const { nodes, regions, peerPing } = v.parse(response, input);
+  const { nodes, regions, peerPing, forwarded } = v.parse(response, input);
   return {
+    forwarded: parseForwarded(forwarded),
     peerPing,
     regions,
     reports: Object.fromEntries(nodes.map(({ nodeKey, ...data }) => [nodeKey, data])),

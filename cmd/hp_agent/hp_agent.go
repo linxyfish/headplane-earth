@@ -16,10 +16,13 @@ import (
 )
 
 type output struct {
-	Peer  *tsnet.PeerTiming          `json:"peer,omitempty"`
-	DERP  *tsnet.DERPInfo            `json:"derp,omitempty"`
-	Self  string                     `json:"self"`
-	Hosts map[string]json.RawMessage `json:"hosts"`
+	PathSupport bool                       `json:"pathSupport,omitempty"`
+	Listening   bool                       `json:"listening,omitempty"`
+	Traffic     []tsnet.Observation        `json:"traffic"`
+	Peer        *tsnet.PeerTiming          `json:"peer,omitempty"`
+	DERP        *tsnet.DERPInfo            `json:"derp,omitempty"`
+	Self        string                     `json:"self"`
+	Hosts       map[string]json.RawMessage `json:"hosts"`
 }
 
 type errorOutput struct {
@@ -54,6 +57,9 @@ func main() {
 	defer agent.Shutdown()
 
 	agent.Connect()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	paths := agent.StartTraffic(ctx)
 
 	enc := json.NewEncoder(os.Stdout)
 	scanner := bufio.NewScanner(os.Stdin)
@@ -70,6 +76,10 @@ func main() {
 
 	// Requests are serialized so each command produces exactly one response.
 	for scanner.Scan() {
+		if scanner.Text() == "traffic" {
+			enc.Encode(output{Self: agent.ID, PathSupport: true, Listening: paths.Listening, Traffic: paths.Snapshot()})
+			continue
+		}
 		if nodeKey, ok := strings.CutPrefix(scanner.Text(), "peer "); ok {
 			timing, err := agent.MeasurePeer(context.Background(), nodeKey)
 			if err != nil {
@@ -100,9 +110,10 @@ func main() {
 		}
 
 		enc.Encode(output{
-			Self:  agent.ID,
-			Hosts: hosts,
-			DERP:  derp,
+			Self:        agent.ID,
+			Hosts:       hosts,
+			PathSupport: true,
+			DERP:        derp,
 		})
 	}
 }

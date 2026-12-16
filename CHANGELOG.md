@@ -6,6 +6,7 @@
 
 ## Changes
 
+- Machines and machine details show recent traffic paths separately from active tests. Compatible embedded DERP servers report forwarded bytes. The Agent accepts optional client samples over tailnet TCP port 52319.
 - Machines shows approximate IP locations from compatible Headscale DIY servers when a device or relay has no coordinates. Manual pins still take precedence.
 
 - Machines highlights each device’s preferred DERP and offers a latency test to the Agent in each eligible row. Headscale DIY servers with the DERP reports API can show per-device relay timings and receipt times even without an Agent.

@@ -68,11 +68,10 @@ export default function Connections({
       (isLocal ? !result.data.sourceId : result.data.sourceId === source.id)
         ? result.data
         : undefined;
-    const observed = isLocal && !result && n.hostInfo?.AgentPath ? n.hostInfo : undefined;
-    const at = reply?.measuredAt ?? observed?.AgentObservedAt;
+    const at = reply?.measuredAt;
     const available = online(source) && online(n);
     const fresh = recent(at, test.now);
-    const path = available && fresh && !testing ? (reply?.path ?? observed?.AgentPath) : undefined;
+    const path = available && fresh && !testing ? reply?.path : undefined;
     const relay = regions.find((r) => r.id === Number(reply?.regionId));
     const direct = path === "direct",
       relayed = path === "derp" || path === "peer";
@@ -115,7 +114,6 @@ export default function Connections({
       relayed,
       available,
       ms: reply && path ? timing(Number(reply.ms)) : undefined,
-      passive: !!observed,
     };
   });
   return (
@@ -179,7 +177,7 @@ export default function Connections({
               {t("Two machines are needed.", "至少需要两个节点。")}
             </p>
           )}
-          {rows.map(({ n, label, at, testing, direct, relayed, available, ms, passive }) => (
+          {rows.map(({ n, label, at, testing, direct, relayed, available, ms }) => (
             <div
               key={n.nodeKey}
               data-active={n === selected}
@@ -207,7 +205,7 @@ export default function Connections({
                   </span>
                   {at && available && !testing && (
                     <span className="text-muted text-xs">
-                      {passive ? t("Observed ", "被动观测 ") : t("Tested ", "实测 ")}
+                      {t("Tested ", "实测 ")}
                       {new Date(at).toLocaleTimeString(locale)}
                     </span>
                   )}
@@ -230,8 +228,8 @@ export default function Connections({
         </div>
         <p className="text-muted text-xs leading-relaxed">
           {t(
-            "Local means the Agent host. Solid green shows direct UDP. Dashed amber shows a relay. Results expire in two minutes. A timeout leaves the path unknown.",
-            "本机指 Agent 所在主机。绿实线表示 UDP 直连，橙虚线表示本次经中继、未观察到直连。结果保留 2 分钟，超时无法判断。",
+            "Local means the Agent host. Solid green shows direct UDP. Dashed amber shows DERP and purple shows a peer relay. Results expire in two minutes. A timeout leaves the path unknown.",
+            "本机指 Agent 所在主机。绿实线表示 UDP 直连，橙虚线表示 DERP，紫实线表示节点中继。结果保留 2 分钟，超时无法判断。",
           )}
         </p>
       </div>

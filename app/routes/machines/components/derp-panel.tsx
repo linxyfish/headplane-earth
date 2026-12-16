@@ -9,11 +9,14 @@ import { mapPoint } from "~/utils/derp-globe";
 import type { ActionResult } from "~/utils/form";
 import { useTranslation } from "~/utils/i18n";
 import type { PopulatedNode } from "~/utils/node-info";
+import type { TrafficSnapshot } from "~/utils/traffic";
 
 import Connections from "./connections";
 import Globe, { type Place, type MapLink } from "./globe";
+import Traffic from "./traffic";
 
 interface Props {
+  traffic: TrafficSnapshot;
   nodes: PopulatedNode[];
   reportRegions?: DerpRegion[];
   peerPing: boolean;
@@ -28,7 +31,7 @@ export function useLatencyTest(
   agentKey: string | undefined,
   nodes: PopulatedNode[],
 ) {
-  const [paths, setPaths] = useState(false);
+  const [tab, setTab] = useState(0);
   const [from, setFrom] = useState<string>();
   const [target, setTarget] = useState<string>();
   const [now, setNow] = useState(0);
@@ -94,10 +97,10 @@ export function useLatencyTest(
     const form = new FormData();
     if (id === "probe") {
       changeSource(id);
-      setPaths(false);
+      setTab(2);
       form.set("intent", "netcheck");
     } else {
-      setPaths(true);
+      setTab(1);
       setTarget(id);
       setFrom(remote);
       if (remote) {
@@ -113,8 +116,8 @@ export function useLatencyTest(
     void fetcher.submit(form, { method: "post", action: "/machines" });
   }
   return {
-    paths,
-    setPaths,
+    tab,
+    setTab,
     from,
     setFrom,
     target,
@@ -136,6 +139,7 @@ export function useLatencyTest(
 }
 
 export default function DerpPanel({
+  traffic,
   nodes,
   agent,
   writable,
@@ -223,20 +227,36 @@ export default function DerpPanel({
       aria-label={t("Network paths", "网络路径")}
     >
       <div className="border-line flex flex-wrap gap-5 border-b px-4 lg:px-6">
-        {[t("DERP latency", "DERP 延迟"), t("Direct connections", "节点直连")].map((text, i) => (
+        {[
+          t("Traffic paths", "流量路径"),
+          t("Active probe", "主动探测"),
+          t("DERP latency", "DERP 延迟"),
+        ].map((text, i) => (
           <button
             key={text}
             type="button"
-            aria-pressed={test.paths === !!i}
+            aria-pressed={test.tab === i}
             className="text-muted focus-ring aria-pressed:text-accent aria-pressed:border-accent min-h-11 border-b-2 border-transparent text-sm font-semibold"
-            onClick={() => test.setPaths(!!i)}
+            onClick={() => test.setTab(i)}
           >
             {text}
           </button>
         ))}
       </div>
       <div className="grid min-w-0 md:grid-cols-[40%_minmax(0,1fr)]">
-        {test.paths ? (
+        {test.tab === 0 ? (
+          <Traffic
+            snapshot={traffic}
+            test={test}
+            writable={writable}
+            peerPing={peerPing}
+            nodes={nodes}
+            devices={devices}
+            agentKey={agent?.nodeKey}
+            now={test.now}
+            regions={reportRegions ?? map?.regions ?? []}
+          />
+        ) : test.tab === 1 ? (
           <Connections
             {...{ nodes, devices, local, test, writable, peerPing, regions: regions ?? [] }}
           />

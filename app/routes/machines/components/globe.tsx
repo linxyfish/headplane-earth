@@ -32,7 +32,7 @@ export interface Place {
 export interface MapLink {
   from: string;
   to: string;
-  type: "direct" | "derp" | "peer" | "sample";
+  type: "direct" | "derp" | "peer" | "sample" | "unknown";
   via?: string;
 }
 interface Props {
@@ -223,15 +223,19 @@ export default function Globe({ places, origin, focus, links, onSelect }: Props)
                 ? "var(--hp-ok)"
                 : link.type === "sample"
                   ? "var(--hp-accent)"
-                  : "var(--hp-warn)";
+                  : link.type === "peer"
+                    ? "#9333ea"
+                    : link.type === "unknown"
+                      ? "var(--hp-muted)"
+                      : "var(--hp-warn)";
             return (
               <path
-                key={link.to}
+                key={[link.from, link.to, link.type, link.via].join("/")}
                 d={d}
                 stroke={color}
                 fill="none"
                 strokeWidth={link.to === focus ? 2.6 : 1.6}
-                strokeDasharray={link.type === "direct" ? undefined : "5 3"}
+                strokeDasharray={link.type === "direct" || link.type === "peer" ? undefined : "5 3"}
               />
             );
           })}

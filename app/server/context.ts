@@ -13,6 +13,7 @@ import { loadHeadscaleConfig } from "./headscale/config-loader";
 import {
   createLiveStore,
   derpResource,
+  trafficResource,
   nodesResource,
   usersResource,
 } from "./headscale/live-store";
@@ -83,7 +84,12 @@ export async function createAppContext(config: HeadplaneConfig) {
   });
 
   const oidc = buildOidc(config, headscaleApiKey);
-  const hsLive = createLiveStore([nodesResource, usersResource, derpResource]);
+  const hsLive = createLiveStore([
+    nodesResource,
+    usersResource,
+    derpResource,
+    trafficResource(agents.state === "enabled" ? agents.value : undefined),
+  ]);
   const hs = await loadHeadscaleConfig(
     config.headscale.config_path,
     config.headscale.dns_records_path,

@@ -25,7 +25,12 @@ import {
   headscaleLiveStoreContext,
   requestApiContext,
 } from "~/server/context";
-import { derpResource, nodesResource, usersResource } from "~/server/headscale/live-store";
+import {
+  derpResource,
+  nodesResource,
+  trafficResource,
+  usersResource,
+} from "~/server/headscale/live-store";
 import { latestTailscaleVersion } from "~/server/tailscale-release";
 import { Capabilities } from "~/server/web/roles";
 import cn from "~/utils/cn";
@@ -37,6 +42,7 @@ import {
   type PopulatedNode,
 } from "~/utils/node-info";
 import { toastClientAction } from "~/utils/toast";
+import { trafficSnapshot } from "~/utils/traffic";
 
 import type { Route } from "./+types/overview";
 import DerpPanel, { useLatencyTest } from "./components/derp-panel";
@@ -60,10 +66,11 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   const writablePermission = auth.can(principal, Capabilities.write_machines);
 
   const { api } = await getRequestApi(request);
-  const [nodesSnap, usersSnap, { data: latency }] = await Promise.all([
+  const [nodesSnap, usersSnap, { data: latency }, samples] = await Promise.all([
     headscaleLiveStore.get(nodesResource, api),
     headscaleLiveStore.get(usersResource, api),
     headscaleLiveStore.get(derpResource, api),
+    headscaleLiveStore.get(trafficResource(), api),
   ]);
   const nodes = nodesSnap.data;
   const users = usersSnap.data;
@@ -85,6 +92,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
 
   return {
     reportRegions: reports?.regions,
+    traffic: trafficSnapshot(populatedNodes, reports?.forwarded, samples.data ?? undefined),
     peerPing: reports?.peerPing ?? false,
     reportsUnavailable: latency === "unavailable",
     agent: agentSync
@@ -285,6 +293,7 @@ export default function Page({ loaderData }: Route.ComponentProps) {
       />
       <DerpPanel
         test={test}
+        traffic={loaderData.traffic}
         reportRegions={loaderData.reportRegions}
         peerPing={loaderData.peerPing}
         reportsUnavailable={loaderData.reportsUnavailable}
