@@ -126,6 +126,33 @@ for (const version of testedVersions()) {
       expect(await harness.nodes()).toHaveLength(1);
     });
 
+    test("a responsive agent stuck offline reconnects with its existing identity", async () => {
+      const h = (harness = await createHarness(version, { directManagerApi: true }));
+      const agent = await h.startAgent();
+      await waitForSync(agent);
+      const node = await h.expectSettled(agent, 1);
+      const [pid] = agentPids();
+
+      // Break the agent's control stream but keep the manager's API reachable.
+      h.proxy.setMode("down");
+      await vi.waitFor(async () => expect((await h.nodes())[0].online).toBe(false), {
+        timeout: 30_000,
+      });
+      await agent.triggerSync();
+      expect(agent.lastSync().consecutiveErrors).toBe(0);
+      expect(agentPids()).toEqual([pid]);
+      const before = agent.lastSync().syncedAt!;
+      await vi.waitFor(() => expect(agentPids()).not.toContain(pid), {
+        timeout: 130_000,
+        interval: 250,
+      });
+      h.proxy.setMode("up");
+      await waitForNextSync(agent, before);
+      const after = await h.expectSettled(agent, 1);
+      expect(after.id).toBe(node.id);
+      expect(after.nodeKey).toBe(node.nodeKey);
+    });
+
     test("a killed agent comes back on its own without re-registering", async () => {
       harness = await createHarness(version);
       const agent = await harness.startAgent();

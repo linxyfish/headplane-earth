@@ -40,6 +40,7 @@ export function agentProcessCount() {
 
 export interface HarnessOptions {
   managerApiKey?: string;
+  directManagerApi?: boolean;
   udpPort?: number;
 }
 
@@ -56,7 +57,10 @@ export async function createHarness(version: HeadscaleVersion, options: HarnessO
   const inspector = await createHeadscale({ url: hs.url });
   const api = inspector.client(inspectorKey);
 
-  const headscale = await createHeadscale({ url: proxy.url, retryIntervalMs: 500 });
+  const headscale = await createHeadscale({
+    url: options.directManagerApi ? hs.url : proxy.url,
+    retryIntervalMs: 500,
+  });
   const managerApi = headscale.client(options.managerApiKey ?? hs.apiKey);
   const workDir = await mkdtemp(join(tmpdir(), "hp-agent-work-"));
 

@@ -1,52 +1,70 @@
 ---
 title: MikroTik RouterOS
-description: Download a RouterOS script when creating a Headscale auth key and register a Tailscale container on a MikroTik device.
+description: Generate a RouterOS installer for a Tailscale node, a verified DERP relay or both.
 ---
 
 # MikroTik RouterOS
 
-The script registers a userspace Tailscale container named `hp-tailscale` with the device hostname `mikrotik`. It creates a dedicated VETH, source NAT for the container, and a persistent state mount. It leaves RouterOS management services, LAN routes and exit-node settings unchanged. Reaching the router or LAN through this node requires separate routing or service configuration.
+Open **Settings → Auth keys → MikroTik**. Choose **Node** to join Headscale and use its advertised relays. Choose **DERP relay** to host an additional relay without creating an auth key. Choose **Node + DERP** to run both containers. All files are generated locally in the browser.
 
-## Prepare RouterOS
+## Prepare the router
 
-1. Install the [container package](https://manual.mikrotik.com/docs/containers/) for RouterOS 7.24 or later and enable containers in device mode. Follow the device's physical confirmation procedure. Configure working DNS and a writable disk with enough space for extraction, the container and its state. Set the extraction directory under `/container/config` if needed.
-2. Check that `172.31.255.0/30` is unused and that forwarding rules allow outbound access from `172.31.255.2`. The script adds no inbound allow rules.
-3. Choose a trusted image. The selected image receives the key. RouterOS uses [one global registry configuration](https://manual.mikrotik.com/docs/cli-reference/container/config/). The script checks it before creating resources and leaves credentials and the registry URL unchanged.
+1. Install the [container package](https://manual.mikrotik.com/docs/containers/) on RouterOS 7.24 or later. Enable containers in device mode and follow the physical confirmation procedure. Check DNS, time, outbound HTTPS and writable storage. Configure a temporary extraction directory under `/container/config` if required.
+2. Set the Headscale URL to an address reachable from the containers. Replace any internal Docker hostname. Relay modes require HTTPS with a public CA and a working Headscale `POST /verify` endpoint. The relay denies new connections when verification fails.
+3. Reserve `172.31.255.0/30` for a node and `172.31.255.4/30` for a relay. Check routes, forwarding and existing NAT rules, including port ranges. The installer checks local addresses, named resources and exact port conflicts. It preserves RouterOS services, firewall filters and the global registry configuration.
 
-- **Private registry** (default). Configure `https://docker-hk.aab.icu` and read-only pull credentials under **Container → Config**. RouterOS pulls `headscale:latest` from that host. The image must include the [Tailscale Docker client](https://tailscale.com/docs/features/containers/docker), including `/usr/local/bin/containerboot`, `tailscale` and `tailscaled`. A stock Headscale server cannot join with a pre-auth key. See the build option below.
-- **Official Tailscale image**. Use the default Docker Hub registry or `https://registry-1.docker.io` and turn on **Use the official Tailscale image**. Keep private registry credentials separate. Use this option when the private tag still contains only the server.
+The script selects the mounted writable local disk with the most free space, falling back to persistent internal storage. Allow at least 256 MiB for a new node, 128 MiB for a relay or 384 MiB for both, plus space for archives and extraction.
 
-## Automatic storage selection
+## Register a node
 
-The script reads [mounted disks](https://manual.mikrotik.com/docs/cli-reference/disk/) at import time and uses the actual mount point of the writable local disk or partition with the most free space. It skips read-only disks, network mounts and RAM disks. With no eligible disk it uses internal persistent storage, under `flash/` when present or directly under Files otherwise.
+Use the default Docker Hub registry for the pinned official Tailscale client. Under **Client image and direct connections**, optionally select the configured private mirror. The mirror must provide the same client image. For offline installation, upload the matching single-platform `tailscale-<arch>.tar` to Files first. The script prefers that archive and checks the image ID before attaching a key.
 
-The script prints both paths and creates dedicated `hp-ts-root` and `hp-ts-state` directories at that root. It stops before adding network resources if either path exists or available storage is below the estimated minimum (384 MiB for the private image, 128 MiB for the official client). Allow additional space for extraction and updates. It never partitions or formats a disk.
+The node uses userspace networking. Its outbound UDP source port is pinned to 41641. Optionally forward inbound UDP 41641 from a single peer IPv4 address on a selected WAN interface. Review the two peer rules if the peer address changes. LAN routes and exit-node settings are unchanged.
 
-## Register a device
+For a new node, prepare a single-use, non-ephemeral auth key. The standalone installer prompts for it in Terminal. Alternatively, open **MikroTik RouterOS setup** immediately after creating a key to embed the key in the node or combined installer. A relay-only export always omits the key.
 
-1. Open **Settings → Auth keys → Create key**. Prefer a single-use key and leave **Ephemeral** off for a persistent device.
-2. Expand **MikroTik RouterOS setup** in the success dialog before closing it. Confirm the Headscale URL. The URL defaults to `headscale.public_url` or `headscale.url`. Replace any internal Docker hostname with a reachable HTTPS address trusted by the container. RouterOS selects storage during import.
-3. Download `headscale.rsc` and upload it to the root of **Files**. The browser generates the file locally. Treat it as a plaintext key. Avoid verbose imports or sharing terminal output.
-4. Run the following in the RouterOS terminal.
+## Prepare a relay
 
-```routeros
-/import file-name=headscale.rsc
-```
+1. Point a dedicated DNS name such as `derp.example.org` to the public IPv4 address for the selected WAN. Avoid a CDN or TLS-terminating proxy. Remove any AAAA record that cannot reach the relay. Choose a region ID and code unused in the current map. The generated code is `mt-<id>`.
+2. Reserve **TCP 80 and 443** for Let's Encrypt and HTTPS and **UDP 3478** for STUN. The script adds IPv4 destination NAT only for local addresses on the chosen WAN. Allow the forwarded traffic to the container and configure any upstream NAT. Resolve conflicts such as WebFig before import while keeping an independent management connection. The installer does not disable management services.
+3. By default, pull `docker.aab.icu/derper:v1.102.5` over HTTPS. In RouterOS **Container → Config**, set **Registry URL** to `https://docker.aab.icu` and enter a read-only username and password for the repository. Docker login on a workstation does not authenticate the router. Keep the credentials out of the script. The installer checks the registry, TLS certificate and platform-specific image ID. No relay archive is needed.
+4. For a **new combined installation**, start with the selected **client** registry. After enrollment, the script pauses if the global registry differs. In a second WinBox window switch the [global registry](https://manual.mikrotik.com/docs/cli-reference/container/config/) and its credentials together to the private DERP registry, then press Enter in the original terminal. Clear credentials when switching back to a public registry. The script leaves these settings under operator control. For an existing online node, use **DERP relay** alone to add a relay.
 
-5. Check `/container/print` and confirm the device is online on **Machines**. A start request alone does not confirm registration. Delete the uploaded script and its downloaded copy. The `hp-ts` environment list also holds the key. After a successful persistent login, remove its `TS_AUTHKEY` entry. Restrict access to backups, exports and the state directory.
+For offline relay installation, turn on **Use a local DERP archive**, then upload the matching archive to the root of **Files** without renaming it. This bypasses the relay registry check, including the switch prompt. Client image selection is independent.
 
-The script waits up to ten minutes for image extraction. If setup fails, inspect the registry, available disk space, certificates and DNS. It will stop on a second import if named resources or data directories already exist. Review the `hp-tailscale` container, NAT rule, `hp-veth` interface and address, `hp-ts` mounts and environment, and the disk's `hp-ts-root` and `hp-ts-state` directories before retrying. Preserve the state directory to retain a registered device's identity.
+| RouterOS architecture | Archive |
+| --- | --- |
+| arm64, including RB5009 | `derper-arm64.tar` |
+| x86_64, including 64-bit CHR | `derper-amd64.tar` |
+| arm (ARMv7) | `derper-arm.tar` |
+| x86 (32-bit) | `derper-386.tar` |
 
-## Build a compatible private image
+## Import and verify
 
-The optional `Dockerfile.mikrotik` adds three Tailscale binaries to a pinned server image for amd64 and arm64. Normal deployments still run `headscale serve`. Only the RouterOS script overrides the entry point. For a different server release, pass a trusted server-only digest with `--build-arg HEADSCALE_IMAGE=...`.
+Download the installer and, for relay modes, **Region YAML**. Upload only the installer and required images to Files. Run the command shown in the dialog in the RouterOS terminal.
 
-Build a local candidate from the Headplane checkout and verify both programs.
+| Mode | Command |
+| --- | --- |
+| Node | `/import file-name=headscale.rsc` |
+| DERP relay | `/import file-name=derper.rsc` |
+| Node + DERP | `/import file-name=headscale-derper.rsc` |
 
-```sh
-docker build -t headplane-mikrotik:local - < Dockerfile.mikrotik
-docker run --rm headplane-mikrotik:local version
-docker run --rm --entrypoint /usr/local/bin/tailscale headplane-mikrotik:local version
-```
+- Check `/container/print`. For a node, confirm that `mikrotik` appears online on **Machines**. Delete downloaded and uploaded copies of scripts containing secrets. After confirming persistent login, remove the `TS_AUTHKEY` entry from the `hp-ts` environment list. Restrict access to backups and state directories.
+- For a relay, check the container log and request `https://derp.example.org/derp/probe` from an external network using the configured DNS name. Allow time for the first certificate. Confirm STUN reachability from outside. A running process alone cannot confirm certificate issuance or client admission.
+- Mount the downloaded YAML on the **Headscale server**. Append its path to the existing `derp.paths` list and preserve existing URLs, paths and embedded regions. For example, for region 900 add the following entry under the existing `derp` section.
 
-Use the registry's release workflow to publish a tested multi-platform candidate and promote it to `docker-hk.aab.icu/headscale:latest` only after verifying existing server deployments and retaining a rollback digest. Building Headplane or downloading the script does not publish or replace that tag.
+~~~yaml
+derp:
+  paths:
+    - /etc/headscale/derp-900.yaml
+~~~
+
+Restart Headscale after updating its configuration. Run `tailscale netcheck` on a registered client and check that the region appears with a latency. Confirm relay connectivity with a peer before removing any fallback relays. The installer never edits the server automatically.
+
+## Recover from an interrupted installation
+
+The combined installer checks local relay prerequisites, registers or reuses the node, then checks the relay source and installs the relay. Changes are incremental. If only the relay fails, keep the running node and use relay-only mode after reviewing partial resources. A second relay installation stops if the named resources or directories already exist. Check `hp-derper`, its NAT rules, `hp-derp-veth`, the `hp-derp` mount, and the `hp-derp-root` and `hp-derp-state` directories. Preserve the state directory containing the identity and certificates. Preserve `hp-ts-state` for the node.
+
+## Build relay archives
+
+Run `python3 scripts/build-derper-images.py` from the Headplane checkout on Debian or Ubuntu with Go, Python and ca-certificates. The script writes single-platform Docker save archives under the workspace's versioned dist directory. The bundled archives use Go 1.27.3 and the enabled Mozilla roots from Ubuntu ca-certificates 20260816ubuntu0.24.04.2. A different toolchain or CA bundle can change the image IDs. Review the output and update the pinned OCI config digests in the deployment generator before distributing a rebuilt set.

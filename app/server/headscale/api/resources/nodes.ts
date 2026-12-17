@@ -36,7 +36,7 @@ export interface NodeApi {
     signal?: AbortSignal,
   ): Promise<ReturnType<typeof parsePeerPing>>;
   list(signal?: AbortSignal): Promise<Machine[]>;
-  get(id: string): Promise<Machine>;
+  get(id: string, signal?: AbortSignal): Promise<Machine>;
   delete(id: string): Promise<void>;
   register(user: string, key: string): Promise<Machine>;
   approveRoutes(id: string, routes: string[]): Promise<void>;
@@ -84,10 +84,11 @@ export function makeNodeApi(
       });
       return nodes.map(normalize);
     },
-    get: async (id) => {
+    get: async (id, signal) => {
       const { node } = await transport.request<{ node: RawMachine }>({
         method: "GET",
         path: `v1/node/${id}`,
+        signal,
         apiKey,
       });
       return normalize(node);

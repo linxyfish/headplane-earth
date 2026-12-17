@@ -1,6 +1,8 @@
+import { load } from "js-yaml";
 import { describe, expect, test } from "vitest";
 
 import { buildMikroTikScript } from "~/utils/mikrotik";
+import { buildDeployment, buildRelayMap } from "~/utils/mikrotik-deployment";
 
 const options = {
   key: "hskey-auth-mock_ABC-123",
@@ -117,4 +119,159 @@ describe("MikroTik enrollment", () => {
   ])("refuses unsafe or unusable script input %j", (unsafe) => {
     expect(() => buildMikroTikScript({ ...options, ...unsafe })).toThrow("Invalid MikroTik");
   });
+});
+
+const relay = { hostname: "relay.example.org", region: "901", wan: "ether2" };
+
+describe("MikroTik deployments", () => {
+  test("keeps the existing node installer unchanged and never enrolls a relay-only host", () => {
+    expect(buildDeployment({ ...options, mode: "node" })).toBe(buildMikroTikScript(options));
+    const script = buildDeployment({ ...options, mode: "derp", relay });
+    expect(script).not.toContain(options.key);
+    expect(script).not.toMatch(
+      /TS_AUTHKEY|hp-ts|hp-tailscale|terminal ask|41641|\/ip\/service\/set|\/ip\/firewall\/filter/,
+    );
+    expect(script).toContain(
+      "-verify-client-url=https://[fd00::1]:8443/headscale/verify -verify-client-url-fail-open=false",
+    );
+    expect(script).toContain("-certdir=/data/certs -c=/data/derper.key");
+    expect(script).toContain("src=$hpRelayState dst=/data");
+    expect(script).toContain("-hostname=relay.example.org");
+    const rules = script.split("\r\n").filter((line) => line.includes("nat/add chain=dstnat"));
+    expect(rules).toHaveLength(3);
+    for (const [proto, port] of [
+      ["tcp", 80],
+      ["tcp", 443],
+      ["udp", 3478],
+    ]) {
+      expect(rules).toContainEqual(
+        expect.stringContaining(
+          `in-interface="ether2" dst-address-type=local protocol=${proto} dst-port=${port} action=dst-nat to-addresses=172.31.255.6 to-ports=${port}`,
+        ),
+      );
+    }
+    expect(script.indexOf("Unexpected derper image")).toBeLessThan(
+      script.indexOf("/container/start"),
+    );
+    expect(script.indexOf("DERP failed to start")).toBeLessThan(
+      script.indexOf("nat/add chain=dstnat"),
+    );
+  });
+  test("checks relay conflicts before enrolling and keeps direct UDP and credentials on the client only", () => {
+    const script = buildDeployment({
+      ...options,
+      mode: "hybrid",
+      relay,
+      direct: { wan: "ether1", peer: "203.0.113.10" },
+    });
+    expect(script).not.toMatch(/\r\r|(?<!\r)\n/);
+    const before = script.slice(0, script.indexOf("/interface/veth/add"));
+    expect(before).toContain("DERP tcp 443 conflicts");
+    expect(before).toContain("hp-derp-state");
+    expect(before).not.toContain("hpRelayFile");
+    expect(script.split(options.key)).toHaveLength(2);
+    expect(script).toContain(
+      'in-interface="ether1" dst-address-type=local src-address=203.0.113.10/32',
+    );
+    const start = script.indexOf("/interface/veth/add name=hp-derp-veth");
+    expect(start).toBeGreaterThan(script.indexOf("Login not confirmed"));
+    expect(script.slice(start)).not.toMatch(/envlists|TS_AUTHKEY|hp-ts-state|hp-veth/);
+    const standalone = buildDeployment({ ...options, mode: "hybrid", key: null, relay });
+    expect(standalone.split(':terminal ask prompt="Headscale auth key: "')).toHaveLength(2);
+  });
+  test("pulls only the verified registry tag and fails on the wrong registry before making changes", () => {
+    const script = buildDeployment({ mode: "derp", server: options.server, relay });
+    const firstWrite = script.indexOf("/interface/veth/add");
+    expect(script.slice(0, firstWrite)).toContain("/container/config/get registry-url");
+    expect(script.slice(0, firstWrite)).toContain('!= "https://docker.aab.icu"');
+    expect(script).toContain('remote-image="derper:v1.102.5" check-certificate=yes');
+    expect(script).not.toMatch(
+      /hpRelayFile|derper-.*[.]tar|:terminal ask|config\/set|password|username/,
+    );
+    expect(script).toContain("image-id] != $hpRelayID");
+    expect(script).toContain('default-entrypoint] != "/derper"');
+  });
+  test.each([true, false])(
+    "hybrid checks the relay registry after the client registry (public=%s)",
+    (usePublicImage) => {
+      const script = buildDeployment({ ...options, mode: "hybrid", usePublicImage, relay });
+      const switchAt = script.indexOf("Press Enter after switching registry");
+      expect(switchAt).toBeGreaterThan(script.indexOf("Login not confirmed"));
+      expect(script.slice(0, switchAt)).toContain(
+        usePublicImage ? "https://registry-1.docker.io" : "https://docker-hk.aab.icu",
+      );
+      expect(
+        script.slice(switchAt, script.indexOf("/interface/veth/add name=hp-derp-veth")),
+      ).toContain('!= "https://docker.aab.icu"');
+      expect(script.slice(switchAt)).toContain(
+        'remote-image="derper:v1.102.5" check-certificate=yes',
+      );
+      expect(script).not.toContain("/container/config/set");
+    },
+  );
+  test.each(["derp", "hybrid"] as const)(
+    "%s can still install the relay entirely from an archive",
+    (mode) => {
+      const script = buildDeployment({ ...options, mode, relay: { ...relay, offline: true } });
+      expect(script.slice(0, script.indexOf("/interface/veth/add"))).toContain("name=$hpRelayFile");
+      expect(script).toContain("file=$hpRelayFile");
+      for (const arch of ["amd64", "arm64", "arm", "386"])
+        expect(script).toContain("derper-" + arch + ".tar");
+      expect(script).not.toMatch(/docker[.]aab[.]icu|remote-image="derper|switching registry/);
+      expect(script).toContain("image-id] != $hpRelayID");
+    },
+  );
+  test("generates a standalone YAML region with numeric IDs, matching DNS and ports", () => {
+    expect(load(buildRelayMap(relay))).toEqual({
+      regions: {
+        901: {
+          regionid: 901,
+          regioncode: "mt-901",
+          regionname: "MikroTik 901",
+          nodes: [
+            {
+              name: "901a",
+              regionid: 901,
+              hostname: relay.hostname,
+              derpport: 443,
+              stunport: 3478,
+              canport80: true,
+            },
+          ],
+        },
+      },
+    });
+  });
+  test.each([
+    { hostname: "example.org/ --dev" },
+    { hostname: "example.org\n:put 1" },
+    { hostname: "a..com" },
+    { hostname: "127.0.0.1" },
+    { hostname: "-a.net" },
+    { hostname: "$host.net" },
+    { region: "0900" },
+    { region: "0" },
+    { region: "65536" },
+    { region: "900\nfoo: 1" },
+  ])("rejects invalid relay data in both exports %j", (bad) => {
+    const unsafe = { ...relay, ...bad };
+    expect(() => buildDeployment({ ...options, mode: "derp", relay: unsafe })).toThrow();
+    expect(() => buildRelayMap(unsafe)).toThrow();
+  });
+  test.each([
+    "http://headscale.example.org",
+    "https://relay.example.org/",
+    "https://host.invalid/ --dev",
+    "https://user:password@hs.local",
+  ])("rejects unsafe verification URL %s", (server) => {
+    expect(() => buildDeployment({ mode: "derp", server, relay })).toThrow();
+  });
+  test.each(["hp-derp-veth", "hp-veth", "ether1; :put 1", "$wan", ""])(
+    "rejects an unsafe relay interface %s",
+    (wan) => {
+      expect(() =>
+        buildDeployment({ ...options, mode: "hybrid", relay: { ...relay, wan } }),
+      ).toThrow();
+    },
+  );
 });

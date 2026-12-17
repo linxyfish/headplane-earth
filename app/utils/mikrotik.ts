@@ -20,7 +20,9 @@ export interface MikroTikOptions {
 }
 
 export function validWan(wan: string) {
-  return /^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,62}$/.test(wan) && wan !== "hp-veth";
+  return (
+    /^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,62}$/.test(wan) && wan !== "hp-veth" && wan !== "hp-derp-veth"
+  );
 }
 
 export function validPeer(peer: string) {
@@ -160,11 +162,11 @@ function configurePorts(direct: MikroTikOptions["direct"]) {
     }`;
 }
 
-function freshStorage() {
+export function selectStorage(minMiB: number) {
   return `            # Read the actual mount point, which may differ from the disk slot or label.
             :local hpPrefix ""
             :local hpBest 0
-            :local hpMinFree (256 * 1024 * 1024)
+            :local hpMinFree (${minMiB} * 1024 * 1024)
             :foreach hpDisk in=[/disk/find where mounted and !mount-read-only] do={
                 :local hpType [/disk/get $hpDisk type]
                 :local hpMount [:tostr [/disk/get $hpDisk mount-point]]
@@ -179,7 +181,11 @@ function freshStorage() {
                 :set hpBest [/system/resource/get free-hdd-space]
                 :if ([:len [/file/find where name="flash" and type="disk"]] > 0) do={ :set hpPrefix "flash/" }
             }
-            :if ($hpBest < $hpMinFree) do={ :error "Not enough free space for the container. Attach a larger writable disk." }
+            :if ($hpBest < $hpMinFree) do={ :error "Not enough free space for the container. Attach a larger writable disk." }`;
+}
+
+function freshStorage() {
+  return `${selectStorage(256)}
             :set hpRoot ($hpPrefix . "hp-ts-root")
             :set hpState ($hpPrefix . "hp-ts-state")
             :put ("Container: " . $hpRoot . " | State: " . $hpState)

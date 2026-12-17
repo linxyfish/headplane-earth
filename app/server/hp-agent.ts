@@ -13,6 +13,7 @@ import type { DerpMap, DerpSnapshot } from "~/utils/derp";
 import log from "~/utils/log";
 import { agentSnapshot, type AgentTraffic } from "~/utils/traffic";
 
+import { AGENT_CHECK_MS, createAgentRecovery } from "./agent-recovery";
 import { HeadplaneConfig } from "./config/config-schema";
 import { hostInfo } from "./db/schema";
 import type { HeadscaleClient } from "./headscale/api";
@@ -171,6 +172,24 @@ export async function createAgentManager(
   let pendingResync = false;
   const stopping = new WeakSet<ChildProcess>();
   const registering = new WeakSet<ChildProcess>();
+  const recovery = createAgentRecovery();
+  let watched: Pick<Machine, "id" | "nodeKey"> | undefined;
+
+  // Poll just this node even when the host-info cache is refreshed infrequently.
+  async function checkControl() {
+    const target = watched;
+    if (!target || !proc || disposed || stopping.has(proc)) return;
+    try {
+      const node = await apiClient.nodes.get(target.id, AbortSignal.timeout(10_000));
+      // A sync, process exit or disposal supersedes an in-flight check.
+      if (disposed || watched !== target) return;
+      if (recovery.observe(node, target.nodeKey)) await sync();
+    } catch (error) {
+      if (disposed || watched !== target) return;
+      recovery.reset();
+      log.debug("agent", "Control check failed: %s", headscaleErrorMessage(error) ?? String(error));
+    }
+  }
 
   function spawnAgent(authKey?: string): ChildProcess {
     if (disposed) {
@@ -294,6 +313,8 @@ export async function createAgentManager(
       }
 
       proc = null;
+      watched = undefined;
+      recovery.reset();
       state.startedAt = undefined;
       responseHandler?.("");
       responseHandler = null;
@@ -541,11 +562,23 @@ export async function createAgentManager(
 
       // tsnet reports a deleted node as connected, so ask Headscale.
       const { nodes, self } = await findSelf(child, output.self);
+      if (disposed || proc !== child || stopping.has(child)) return;
       if (!self) {
         log.warn("agent", "Headscale doesn't know the agent's node, re-registering it");
         needsAuthKey = true;
         pendingResync = true;
         await stopProcess(child);
+        return;
+      }
+
+      // Confirm with the fresh list while holding the agent's command slot.
+      if (watched?.nodeKey !== self.nodeKey) recovery.reset();
+      watched = { id: self.id, nodeKey: self.nodeKey };
+      if (recovery.observe(self, output.self)) {
+        recovery.restarting();
+        log.warn("agent", "Agent offline in Headscale for 90s, restarting with saved identity");
+        await stopProcess(child);
+        if (!disposed) scheduleRestart();
         return;
       }
 
@@ -613,6 +646,7 @@ export async function createAgentManager(
 
       log.info("agent", "Sync complete: %d nodes updated", keys.length);
     } catch (error) {
+      recovery.reset();
       consecutiveErrors++;
       // Headscale API failures are thrown as plain objects, not Errors.
       const message =
@@ -632,6 +666,7 @@ export async function createAgentManager(
   });
 
   const interval = setInterval(() => void sync(), cacheTtl);
+  const controlInterval = setInterval(() => void checkControl(), AGENT_CHECK_MS);
 
   return {
     async lookup(nodeKeys) {
@@ -719,6 +754,7 @@ export async function createAgentManager(
     async dispose() {
       disposed = true;
       clearInterval(interval);
+      clearInterval(controlInterval);
       clearTimeout(restartTimer);
       if (proc) {
         await stopProcess(proc);

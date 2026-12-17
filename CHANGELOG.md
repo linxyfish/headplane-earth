@@ -8,7 +8,7 @@
 ## Changes
 
 - In Settings → Auth keys, delete a key after confirmation or edit an active key's description, expiration, tags and device options on a compatible server. Existing devices keep their settings.
-- After creating an auth key, download a MikroTik RouterOS script to register a container with Headscale. The script detects storage and accepts the official Tailscale client from Docker Hub, a mirror or an offline archive.
+- In Settings → Auth keys → MikroTik, download a RouterOS installer for a node, a DERP relay or both. Relay modes pull `docker.aab.icu/derper:v1.102.5` by default, retain the local archive option, include a separate region YAML and check clients through Headscale. Node installers can prompt for a key on the router or include a newly created key.
 
 - Enable `headscale.auto_probe` on one Headplane instance to measure paths between online devices every 30 seconds in batches. Traffic paths shows the latest probe latency separately from forwarded bytes, even without an Agent or an open browser.
 
@@ -21,6 +21,8 @@
 - The optional `update-headplane.sh` script checks for a new image on the configured Compose tag and updates Headplane without restarting Headscale.
 
 ## Fixes
+
+- If the Agent keeps responding after losing its control connection, Headplane now restarts it with its saved identity after confirming 90 seconds offline in Headscale.
 
 - MikroTik setup keeps UDP port 41641 stable across source NAT. To let one peer initiate a direct connection, enter its public IPv4 address and the receiving WAN interface. Upgrading a running client with a random port restarts that container once.
 - MikroTik setup checks the client image and its startup command before attaching credentials. It can migrate a stopped legacy Headscale server container that failed with exit status 255 and now checks that the node comes online.

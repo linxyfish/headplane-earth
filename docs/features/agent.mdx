@@ -44,6 +44,18 @@ connected. If Headscale requires new machines to be approved, Headplane
 approves the agent with the API key, and the same page shows the approval link
 if that fails.
 
+## Automatic recovery
+
+Headplane checks the agent's own Headscale connection every 15 seconds, even
+when no browser is open. If Headscale reports the same agent offline for at
+least 90 seconds, Headplane confirms its status during a sync and restarts
+only the agent process. It reuses the saved identity and waits at least five
+minutes between these recovery attempts. No configuration change is needed.
+
+An online result, a failed status check or an expired node resets the offline
+timer. The UDP indicator shows the last reported network check. It can still
+show **Available** while the control connection is down.
+
 ## Direct connections
 
 The agent uses UDP port `52232` for Tailscale peer traffic by default. In Docker
