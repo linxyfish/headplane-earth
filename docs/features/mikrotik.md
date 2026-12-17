@@ -5,7 +5,15 @@ description: Generate a RouterOS installer for a Tailscale node, a verified DERP
 
 # MikroTik RouterOS
 
-Open **Settings → Auth keys → MikroTik**. Choose **Node** to join Headscale and use its advertised relays. Choose **DERP relay** to host an additional relay without creating an auth key. Choose **Node + DERP** to run both containers. All files are generated locally in the browser.
+Open **Machines → MikroTik node** for a device or **DERP → Add DERP relay** for a relay. Both entry points work without creating an auth key first. A new device needs a key during import. A relay generates its own identity on first start. For all three modes open **Settings → Auth keys → MikroTik**. Choose **Node** to join Headscale and use its advertised relays. Choose **DERP relay** to host an additional relay without creating an auth key. Choose **Node + DERP** to run both containers. All files are generated locally in the browser.
+
+## Follow a relay installation
+
+Open Headplane over HTTPS and select **DERP relay**. Enable **Track this export in DERP** and **Report RouterOS installation progress** before downloading the script. Tracking requires network and policy write access. Only the relay-only installer supports progress callbacks. Combined exports can still save an endpoint for manual checks.
+
+Import the script within one hour. The router must trust the certificate for the current Headplane origin and reach the configured base path followed by `/api/derp-progress`. Forward POST requests and the Authorization and X-Derp-Stage headers without redirects. Do not log authorization headers. The script contains a short-lived bearer secret scoped to this installation. Delete both copies after import. A new installer with reporting enabled replaces the previous secret for the same endpoint.
+
+Open **DERP** to follow preflight, image retrieval and verification, container startup, port forwarding and completion. Only the stage and failure flag are reported. A failed callback lets installation continue. A missing or expired report leaves the actual installation state unknown. Inspect the Terminal message, `/container/print detail where name="hp-derper"` and container logs on the router. Use [public checks](/features/derp) before publishing the region.
 
 ## Prepare the router
 
@@ -26,7 +34,7 @@ For a new node, prepare a single-use, non-ephemeral auth key. The standalone ins
 ## Prepare a relay
 
 1. Point a dedicated DNS name such as `derp.example.org` to the public IPv4 address for the selected WAN. Avoid a CDN or TLS-terminating proxy. Remove any AAAA record that cannot reach the relay. Choose a region ID and code unused in the current map. The generated code is `mt-<id>`.
-2. Reserve **TCP 80 and 443** for Let's Encrypt and HTTPS and **UDP 3478** for STUN. The script adds IPv4 destination NAT only for local addresses on the chosen WAN. Allow the forwarded traffic to the container and configure any upstream NAT. Resolve conflicts such as WebFig before import while keeping an independent management connection. The installer does not disable management services.
+2. Choose the external TCP and UDP ports. **DERP → Add DERP relay** starts with TCP 8443 and UDP 3478. The original installer defaults to TCP 443. With TCP 443, reserve both TCP 80 and 443 for Let's Encrypt and HTTPS. With another TLS port, supply a certificate as described below. The script adds IPv4 destination NAT only for local addresses on the chosen WAN. Allow the forwarded traffic to the container and configure any upstream NAT. Resolve conflicts such as WebFig before import while keeping an independent management connection. The installer does not disable management services.
 3. By default, pull `docker.aab.icu/derper:v1.102.5` over HTTPS. In RouterOS **Container → Config**, set **Registry URL** to `https://docker.aab.icu` and enter a read-only username and password for the repository. Docker login on a workstation does not authenticate the router. Keep the credentials out of the script. The installer checks the registry, TLS certificate and platform-specific image ID. No relay archive is needed.
 4. For a **new combined installation**, start with the selected **client** registry. After enrollment, the script pauses if the global registry differs. In a second WinBox window switch the [global registry](https://manual.mikrotik.com/docs/cli-reference/container/config/) and its credentials together to the private DERP registry, then press Enter in the original terminal. Clear credentials when switching back to a public registry. The script leaves these settings under operator control. For an existing online node, use **DERP relay** alone to add a relay.
 
@@ -39,6 +47,12 @@ For offline relay installation, turn on **Use a local DERP archive**, then uploa
 | arm (ARMv7) | `derper-arm.tar` |
 | x86 (32-bit) | `derper-386.tar` |
 
+## Keep public ports 80 and 443 on another server
+
+Choose a public TLS port such as 8443. RouterOS forwards it directly to TCP 443 on the container, leaving the existing public 80 and 443 rules untouched. The public STUN port maps to UDP 3478 on the container. The region advertises the external ports, with `canport80: false`. Do not put an HTTP reverse proxy in the DERP path.
+
+Before import, obtain a trusted certificate for the relay name, for example through DNS validation. On the selected writable disk, create `hp-derp-state/certs/` and upload the PEM full chain and matching unencrypted key as `derp.example.org.crt` and `derp.example.org.key`, replacing the hostname. Restrict access to the directory and backups. The installer checks the filenames before creating either container. Derper checks the certificate at startup. Renew externally, replace both files and restart the relay. Never paste TLS keys into the form. An existing `hp-derp-root` or `hp-derp-state/derper.key` stops installation.
+
 ## Import and verify
 
 Download the installer and, for relay modes, **Region YAML**. Upload only the installer and required images to Files. Run the command shown in the dialog in the RouterOS terminal.
@@ -50,8 +64,9 @@ Download the installer and, for relay modes, **Region YAML**. Upload only the in
 | Node + DERP | `/import file-name=headscale-derper.rsc` |
 
 - Check `/container/print`. For a node, confirm that `mikrotik` appears online on **Machines**. Delete downloaded and uploaded copies of scripts containing secrets. After confirming persistent login, remove the `TS_AUTHKEY` entry from the `hp-ts` environment list. Restrict access to backups and state directories.
-- For a relay, check the container log and request `https://derp.example.org/derp/probe` from an external network using the configured DNS name. Allow time for the first certificate. Confirm STUN reachability from outside. A running process alone cannot confirm certificate issuance or client admission.
-- Mount the downloaded YAML on the **Headscale server**. Append its path to the existing `derp.paths` list and preserve existing URLs, paths and embedded regions. For example, for region 900 add the following entry under the existing `derp` section.
+- For a relay, check the container log and request `https://derp.example.org:8443/derp/probe` (substitute the public port) from an external network using the configured DNS name. For automatic mode, allow time for the first certificate. Confirm STUN reachability from outside. A running process alone cannot confirm certificate issuance or client admission.
+- On a supported server use **DERP → Publish to DERP Map** after verifying the relay. Review the confirmation and check the region on a client. This updates the policy without restarting the server.
+- Alternatively, mount the downloaded YAML on the **Headscale server**. Append its path to the existing `derp.paths` list and preserve existing URLs, paths and embedded regions. For example, for region 900 add the following entry under the existing `derp` section.
 
 ~~~yaml
 derp:
@@ -59,7 +74,7 @@ derp:
     - /etc/headscale/derp-900.yaml
 ~~~
 
-Restart Headscale after updating its configuration. Run `tailscale netcheck` on a registered client and check that the region appears with a latency. Confirm relay connectivity with a peer before removing any fallback relays. The installer never edits the server automatically.
+For the YAML method, restart Headscale after updating its configuration. Run `tailscale netcheck` on a registered client and check that the region appears with a latency. Confirm relay connectivity with a peer before removing any fallback relays. The installer never edits the server automatically.
 
 ## Recover from an interrupted installation
 

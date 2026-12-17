@@ -99,12 +99,22 @@ export async function loader({ request, context }: Route.LoaderArgs) {
     return {
       access: {
         dns: auth.can(principal, Capabilities.read_network),
+        derp:
+          auth.can(principal, Capabilities.read_network) &&
+          auth.can(principal, Capabilities.read_policy),
         machines: auth.can(principal, Capabilities.read_machines),
         policy: auth.can(principal, Capabilities.read_policy),
         settings: auth.can(principal, Capabilities.read_feature),
         ui: auth.can(principal, Capabilities.ui_access),
         users: auth.can(principal, Capabilities.read_users),
       },
+      canTrackDerp: auth.can(
+        principal,
+        Capabilities.read_network |
+          Capabilities.read_policy |
+          Capabilities.write_network |
+          Capabilities.write_policy,
+      ),
       baseUrl: config.headscale.public_url ?? config.headscale.url,
       configAvailable: headscaleConfig.readable(),
       isDebug: config.debug,

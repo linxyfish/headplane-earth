@@ -18,6 +18,8 @@ const modules = import.meta.glob<RouteModule>("/app/{routes,layout}/**/*.{ts,tsx
 
 // Everything else needs a signed-in user with dashboard access.
 const PUBLIC = new Set([
+  // The router authenticates with an expiring, deployment-scoped bearer token.
+  "routes/derp/progress.ts",
   "routes/util/healthz.ts",
   "routes/util/info.ts",
   "routes/util/color-scheme.ts",
@@ -142,6 +144,14 @@ describe("route permissions", () => {
       }
     },
   );
+
+  test("a machine viewer cannot read network policy regions, but an auditor can inspect them", async () => {
+    const derp = loaders.find((entry) => entry.path === "/derp")!;
+    const read = (role: Role) =>
+      app.call(derp.module.loader!, derp.path, { as: cookies.get(role) });
+    expect(statusOf(await read("viewer"))).toBe(403);
+    expect(await read("auditor")).toMatchObject({ writable: false });
+  });
 
   test.for(actions.map((entry) => [label(entry), entry] as const))(
     "%s is refused to signed-out users and read-only roles",

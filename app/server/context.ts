@@ -28,6 +28,7 @@ export type AppContext = Awaited<ReturnType<typeof createAppContext>>;
 export const agentsContext = createContext<AppContext["agents"]>();
 export const appConfigContext = createContext<AppContext["config"]>();
 export const authContext = createContext<AppContext["auth"]>();
+export const derpWriteContext = createContext<AppContext["derpWrite"]>();
 export const dbContext = createContext<AppContext["db"]>();
 export const headscaleContext = createContext<AppContext["headscale"]>();
 export const headscaleApiKeyContext = createContext<AppContext["headscaleApiKey"]>();
@@ -141,6 +142,7 @@ export async function createAppContext(config: HeadplaneConfig) {
   return {
     config,
     db,
+    derpWrite: { pending: false, probing: false, nextProbe: 0 },
     jwtAuth,
     headscale,
     headscaleApiKey,
@@ -186,6 +188,7 @@ export function createRouterContext(ctx: AppContext) {
   context.set(appConfigContext, ctx.config);
   context.set(authContext, ctx.auth);
   context.set(dbContext, ctx.db);
+  context.set(derpWriteContext, ctx.derpWrite);
   context.set(jwtAuthContext, ctx.jwtAuth);
   context.set(headscaleContext, ctx.headscale);
   context.set(headscaleApiKeyContext, ctx.headscaleApiKey);

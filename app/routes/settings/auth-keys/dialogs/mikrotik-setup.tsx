@@ -1,5 +1,6 @@
 import { Download, Router } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { useFetcher, useHref, useRouteLoaderData, Link } from "react-router";
 
 import Button from "~/components/button";
 import Callout from "~/components/callout";
@@ -13,6 +14,8 @@ import {
 } from "~/components/dialog";
 import Input from "~/components/input";
 import { SwitchField } from "~/components/switch";
+import type { loader as appLoader } from "~/layout/app";
+import type { ActionResult } from "~/utils/form";
 import { useTranslation } from "~/utils/i18n";
 import { privateImage, publicImage, validPeer, validServer, validWan } from "~/utils/mikrotik";
 import {
@@ -21,19 +24,21 @@ import {
   relayRegistry,
   relayRepository,
   validHostname,
+  validPort,
+  validRelayPorts,
   validRegion,
   validRelayServer,
   type Deployment,
 } from "~/utils/mikrotik-deployment";
 
-export function MikroTikDialog({ url }: { url: string }) {
+export function MikroTikDialog({ url, fixedMode }: { url: string; fixedMode?: "node" }) {
   const { t } = useTranslation();
   return (
     <Dialog
       trigger={
         <Button>
           <Router className="size-4" />
-          MikroTik
+          {fixedMode ? t("MikroTik node", "MikroTik 节点") : "MikroTik"}
         </Button>
       }
     >
@@ -44,7 +49,7 @@ export function MikroTikDialog({ url }: { url: string }) {
           "在浏览器中生成 RouterOS 7.24 及以上版本的导入脚本。",
         )}
       </DialogDescription>
-      <SetupForm authKey={null} url={url} />
+      <SetupForm authKey={null} url={url} fixedMode={fixedMode} />
       <DialogActions>
         <DialogClose render={<Button>{t("Done", "完成")}</Button>} />
       </DialogActions>
@@ -64,7 +69,28 @@ export default function MikroTikSetup({ authKey, url }: { authKey: string; url: 
   );
 }
 
-function SetupForm({ authKey, url }: { authKey: string | null; url: string }) {
+export type RelayFields = { hostname: string; region: string; port: string; stunPort: string };
+
+interface SetupProps {
+  authKey: string | null;
+  url: string;
+  fixedMode?: "derp" | "node";
+  initial?: RelayFields;
+  lockRegion?: boolean;
+  publish?: (values: RelayFields) => ReactNode;
+}
+
+export function SetupForm({ authKey, url, fixedMode, initial, lockRegion, publish }: SetupProps) {
+  const tracking = useRouteLoaderData<typeof appLoader>("layout/app")?.canTrackDerp;
+  const tracker = useFetcher<ActionResult>();
+  const path = useHref("/api/derp-progress");
+  const [callback, setCallback] = useState("");
+  const [report, setReport] = useState(false);
+  const [remember, setRemember] = useState(true);
+  useEffect(() => {
+    if (tracking && location.protocol === "https:")
+      setCallback(new URL(path, location.origin).href);
+  }, [tracking, path]);
   const { t } = useTranslation();
   const [server, setServer] = useState(url);
   const [usePublicImage, setUsePublicImage] = useState(true);
@@ -73,19 +99,25 @@ function SetupForm({ authKey, url }: { authKey: string | null; url: string }) {
   const [peer, setPeer] = useState("");
   const [failed, setFailed] = useState(false);
 
-  const [mode, setMode] = useState<Deployment["mode"]>("node");
-  const [hostname, setHostname] = useState("");
-  const [region, setRegion] = useState("900");
+  const [mode, setMode] = useState<Deployment["mode"]>(fixedMode ?? "node");
+  const [hostname, setHostname] = useState(initial?.hostname ?? "");
+  const [port, setPort] = useState(initial?.port ?? "443");
+  const [stunPort, setStunPort] = useState(initial?.stunPort ?? "3478");
+  const [region, setRegion] = useState(initial?.region ?? "900");
   const [relayWan, setRelayWan] = useState("");
   const [offline, setOffline] = useState(false);
-  const relay = { hostname, region, wan: relayWan, offline };
+  const relay = { hostname, region, port, stunPort, wan: relayWan, offline };
+  const validMap =
+    validHostname(hostname, server) &&
+    validRegion(region) &&
+    validRelayPorts(port, stunPort, mode === "hybrid");
   const withRelay = mode !== "node";
   const withNode = mode !== "derp";
   const serverOK = withRelay ? validRelayServer(server) : validServer(server);
   const ready =
     serverOK &&
     (!withNode || !forward || (validWan(wan) && validPeer(peer))) &&
-    (!withRelay || (validWan(relayWan) && validHostname(hostname, server) && validRegion(region)));
+    (!withRelay || (validWan(relayWan) && validMap));
   const filename = { node: "headscale.rsc", derp: "derper.rsc", hybrid: "headscale-derper.rsc" }[
     mode
   ];
@@ -103,14 +135,38 @@ function SetupForm({ authKey, url }: { authKey: string | null; url: string }) {
         usePublicImage,
         direct: forward ? { wan, peer } : undefined,
       };
+      const progress =
+        tracking && mode === "derp" && remember && callback && report && !map
+          ? {
+              url: callback,
+              token: Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) =>
+                b.toString(16).padStart(2, "0"),
+              ).join(""),
+            }
+          : undefined;
       const script = map
         ? buildRelayMap(relay)
-        : buildDeployment(mode === "derp" ? { mode, server, relay } : { ...client, mode, relay });
+        : buildDeployment(
+            mode === "derp" ? { mode, server, relay } : { ...client, mode, relay },
+            progress,
+          );
       const link = document.createElement("a");
       link.download = map ? `derp-${region}.yaml` : filename;
       link.href = URL.createObjectURL(new Blob([script], { type: "text/plain;charset=utf-8" }));
       try {
         link.click();
+        if (tracking && withRelay && remember)
+          void tracker.submit(
+            {
+              intent: "track",
+              hostname,
+              region,
+              port,
+              stunPort,
+              ...(progress ? { token: progress.token } : {}),
+            },
+            { method: "post", action: "/derp" },
+          );
       } finally {
         setTimeout(() => URL.revokeObjectURL(link.href), 1000);
       }
@@ -120,28 +176,30 @@ function SetupForm({ authKey, url }: { authKey: string | null; url: string }) {
   }
   return (
     <div className="flex flex-col gap-3 text-sm">
-      <fieldset className="bg-subtle grid grid-cols-3 gap-1 rounded-lg p-1">
-        <legend className="sr-only">{t("Deployment mode", "部署模式")}</legend>
-        {modes.map(({ value, label }) => (
-          <label
-            key={value}
-            className="text-muted has-checked:bg-raised has-checked:text-fg relative flex min-h-11 cursor-pointer items-center justify-center rounded-md px-1 text-center font-medium has-checked:shadow-sm has-focus-visible:ring-2"
-          >
-            <input
-              className="sr-only"
-              type="radio"
-              name="mikrotik-mode"
-              value={value}
-              checked={mode === value}
-              onChange={() => {
-                setMode(value);
-                setFailed(false);
-              }}
-            />
-            {label}
-          </label>
-        ))}
-      </fieldset>
+      {!fixedMode && (
+        <fieldset className="bg-subtle grid grid-cols-3 gap-1 rounded-lg p-1">
+          <legend className="sr-only">{t("Deployment mode", "部署模式")}</legend>
+          {modes.map(({ value, label }) => (
+            <label
+              key={value}
+              className="text-muted has-checked:bg-raised has-checked:text-fg relative flex min-h-11 cursor-pointer items-center justify-center rounded-md px-1 text-center font-medium has-checked:shadow-sm has-focus-visible:ring-2"
+            >
+              <input
+                className="sr-only"
+                type="radio"
+                name="mikrotik-mode"
+                value={value}
+                checked={mode === value}
+                onChange={() => {
+                  setMode(value);
+                  setFailed(false);
+                }}
+              />
+              {label}
+            </label>
+          ))}
+        </fieldset>
+      )}
       <p className="text-muted">
         {mode === "node"
           ? t(
@@ -195,7 +253,10 @@ function SetupForm({ authKey, url }: { authKey: string | null; url: string }) {
               errorMessage={t("Check the interface name.", "请检查接口名。")}
             />
             <Input
-              label={t("Unused region ID", "未使用的区域 ID")}
+              disabled={lockRegion}
+              label={
+                lockRegion ? t("Region ID", "区域 ID") : t("Unused region ID", "未使用的区域 ID")
+              }
               inputMode="numeric"
               value={region}
               onChange={setRegion}
@@ -203,12 +264,60 @@ function SetupForm({ authKey, url }: { authKey: string | null; url: string }) {
               errorMessage={t("Use 1–65535.", "请输入 1 至 65535。")}
             />
           </div>
-          <Callout variant="warning">
-            {t(
-              "Point DNS to this WAN. The script forwards TCP 80/443 and UDP 3478 for Let’s Encrypt and DERP. Allow forwarding and check for overlapping NAT rules first.",
-              "请将域名解析到该 WAN。脚本会转发 TCP 80、443 和 UDP 3478，用于自动申请证书和运行中继。请先确认允许转发，且没有重叠的 NAT 规则。",
-            )}
-          </Callout>
+          <div className="grid grid-cols-2 gap-3">
+            <Input
+              label={t("Public DERP TCP port", "公网 DERP TCP 端口")}
+              inputMode="numeric"
+              value={port}
+              onChange={setPort}
+              invalid={!validPort(port) || port === "80"}
+              errorMessage={t("Use 1–65535 except 80.", "请输入 1 至 65535，80 除外。")}
+            />
+            <Input
+              label={t("Public STUN UDP port", "公网 STUN UDP 端口")}
+              inputMode="numeric"
+              value={stunPort}
+              onChange={setStunPort}
+              invalid={!validPort(stunPort) || (mode === "hybrid" && stunPort === "41641")}
+              errorMessage={t(
+                "Check the port. Hybrid mode reserves 41641.",
+                "请检查端口，混合模式保留 41641。",
+              )}
+            />
+          </div>
+          {validRelayPorts(port, stunPort, mode === "hybrid") && (
+            <Callout variant="warning">
+              {port === "443" ? (
+                t(
+                  "Reserve TCP 80 and 443 for automatic certificates and DERP. If a proxy uses them, choose 8443 and supply a certificate.",
+                  "自动签发证书和中继需要 TCP 80、443。如果反向代理已占用，请改用 8443 并提供证书。",
+                )
+              ) : (
+                <>
+                  {t(
+                    `TCP ${port} → 443. Public 80 and 443 stay unchanged. Before import, put the full certificate chain and private key on the selected disk under`,
+                    `TCP ${port} → 443，保留公网 80、443。导入前，在自动选中的磁盘根目录放好完整证书链和私钥，路径为`,
+                  )}{" "}
+                  <code className="break-all">
+                    hp-derp-state/certs/
+                    {validHostname(hostname, server) ? hostname : "derp.example.com"}.crt
+                  </code>{" "}
+                  {t("and", "和")}{" "}
+                  <code className="break-all">
+                    {validHostname(hostname, server) ? hostname : "derp.example.com"}.key
+                  </code>
+                  {t(
+                    " in the same directory. Restart after renewal.",
+                    "（同目录），续期后需重启中继。",
+                  )}
+                </>
+              )}
+              <span className="mt-1 block">
+                UDP {stunPort} → 3478 ·{" "}
+                {t("Check DNS and WAN forwarding.", "请检查 DNS 与 WAN 转发规则。")}
+              </span>
+            </Callout>
+          )}
           <SwitchField
             label={t("Use a local DERP archive", "使用本地 DERP 镜像包")}
             checked={offline}
@@ -345,12 +454,69 @@ function SetupForm({ authKey, url }: { authKey: string | null; url: string }) {
           </p>
         </>
       )}
+      {tracking && withRelay && (
+        <>
+          <SwitchField
+            label={t("Track this export in DERP", "下载后在 DERP 管理中跟踪")}
+            checked={remember}
+            onCheckedChange={setRemember}
+            description={t(
+              "Save the region, hostname and ports to Headplane for other operators. This does not publish the region.",
+              "将区域、域名和端口保存到 Headplane，其他管理员可见。不会自动发布。",
+            )}
+          />
+          {mode === "derp" &&
+            remember &&
+            (callback ? (
+              <SwitchField
+                label={t("Report RouterOS installation progress", "回传 RouterOS 安装进度")}
+                checked={report}
+                onCheckedChange={setReport}
+                description={t(
+                  "The script sends stage codes only to this HTTPS site for one hour. A new tracked script replaces the previous token. Delete the script after import.",
+                  "脚本仅向当前 HTTPS 站点回传阶段和失败标记，有效期 1 小时。重新生成回传脚本会替换旧令牌，导入后请删除脚本。",
+                )}
+              />
+            ) : (
+              <p className="text-muted">
+                {t(
+                  "Open Headplane over HTTPS to enable installer reports.",
+                  "通过 HTTPS 打开 Headplane 可启用安装进度回传。",
+                )}
+              </p>
+            ))}
+          {tracker.state !== "idle" ? (
+            <p role="status">{t("Saving…", "正在保存…")}</p>
+          ) : (
+            tracker.data &&
+            (tracker.data.ok ? (
+              <p role="status">
+                {publish ? (
+                  t(
+                    "Saved in DERP. Close to view progress.",
+                    "已加入 DERP 跟踪，关闭窗口即可查看进度。",
+                  )
+                ) : (
+                  <Link to="/derp" className="text-accent underline">
+                    {t("View progress in DERP", "前往 DERP 管理查看进度")}
+                  </Link>
+                )}
+              </p>
+            ) : (
+              <Callout variant="error">
+                {t("Tracking failed. The file was exported.", "文件已导出，但未能保存跟踪记录。")}
+                {Object.values(tracker.data.errors).join(" ")}
+              </Callout>
+            ))
+          )}
+        </>
+      )}
       <div className="flex flex-wrap gap-2">
         <Button
           className="min-h-11"
           variant="primary"
           type="button"
-          disabled={!ready}
+          disabled={!ready || tracker.state !== "idle"}
           onClick={() => download(false)}
         >
           <Download className="size-4" />
@@ -361,7 +527,7 @@ function SetupForm({ authKey, url }: { authKey: string | null; url: string }) {
           <Button
             className="min-h-11"
             type="button"
-            disabled={!ready}
+            disabled={!validMap || tracker.state !== "idle"}
             onClick={() => download(true)}
           >
             {t("Region YAML", "下载区域 YAML")}
@@ -383,11 +549,12 @@ function SetupForm({ authKey, url }: { authKey: string | null; url: string }) {
         )}
       </p>
       <CodeBlock>{`/import file-name=${filename}`}</CodeBlock>
-      {withRelay && (
+      {withRelay && publish && validMap && publish({ hostname, region, port, stunPort })}
+      {withRelay && !publish && (
         <p className="text-muted">
           {t(
-            "Test HTTPS and STUN externally. Mount the YAML on Headscale, append its path to derp.paths and restart Headscale. Check the region with tailscale netcheck.",
-            "从外网验证 HTTPS 和 STUN 后，将区域 YAML 挂载到 Headscale，在 derp.paths 追加文件路径并重启 Headscale。用 tailscale netcheck 检查区域。",
+            "Test HTTPS and STUN externally. Publish the region in DERP or mount the YAML, append its path to derp.paths and restart Headscale. Check with tailscale netcheck.",
+            "从外网验证 HTTPS 和 STUN 后，在 DERP 管理中发布，或将区域 YAML 挂载到 Headscale，在 derp.paths 追加路径并重启。用 tailscale netcheck 检查区域。",
           )}
         </p>
       )}

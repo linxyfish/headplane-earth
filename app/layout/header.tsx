@@ -28,6 +28,7 @@ export interface HeaderProps {
     ui: boolean;
     machines: boolean;
     dns: boolean;
+    derp: boolean;
     users: boolean;
     policy: boolean;
     settings: boolean;
@@ -42,6 +43,7 @@ export default function Header({ user, access, configAvailable }: HeaderProps) {
     { to: "/users", label: t("Users", "用户"), key: "users" },
     { to: "/acls", label: t("Access controls", "访问控制"), key: "policy" },
     { to: "/dns", label: "DNS", key: "dns" },
+    { to: "/derp", label: t("DERP", "DERP 管理"), key: "derp" },
     { to: "/settings", label: t("Settings", "设置"), key: "settings" },
   ] as const;
 

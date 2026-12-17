@@ -7,6 +7,7 @@ export default [
   // API Routes
   ...prefix("/api", [
     route("/info", "routes/util/info.ts"),
+    route("/derp-progress", "routes/derp/progress.ts"),
     route("/color-scheme", "routes/util/color-scheme.ts"),
   ]),
   ...prefix("/events", [route("/live", "routes/util/live.ts")]),
@@ -31,6 +32,7 @@ export default [
 
     route("/users", "routes/users/overview.tsx"),
     route("/acls", "routes/acls/overview.tsx"),
+    route("/derp", "routes/derp/overview.tsx"),
     route("/dns", "routes/dns/overview.tsx"),
 
     ...prefix("/settings", [

@@ -123,6 +123,19 @@ describe("MikroTik enrollment", () => {
 
 const relay = { hostname: "relay.example.org", region: "901", wan: "ether2" };
 
+test("installer progress is opt-in, HTTPS-only and does not forward error text", () => {
+  const deployment = { mode: "derp" as const, relay, server: options.server };
+  const progress = { url: "https://hp.example.org/admin/api/derp-progress", token: "a".repeat(64) };
+  expect(buildDeployment(deployment)).not.toContain("/tool/fetch");
+  const script = buildDeployment(deployment, progress);
+  expect(script).toContain("http-max-redirect-count=0 check-certificate=yes");
+  expect(script).toContain('($hpStage . "-failed")');
+  expect(script).not.toMatch(/fetch .*hpReason/);
+  expect(script.indexOf(":set hpStage 5")).toBeGreaterThan(script.lastIndexOf("chain=dstnat"));
+  for (const url of ["http://example.org", "https://example.org/$secret"])
+    expect(() => buildDeployment(deployment, { ...progress, url })).toThrow();
+});
+
 describe("MikroTik deployments", () => {
   test("keeps the existing node installer unchanged and never enrolls a relay-only host", () => {
     expect(buildDeployment({ ...options, mode: "node" })).toBe(buildMikroTikScript(options));
@@ -221,6 +234,36 @@ describe("MikroTik deployments", () => {
       expect(script).toContain("image-id] != $hpRelayID");
     },
   );
+  test.each(["derp", "hybrid"] as const)(
+    "%s keeps web ports free and checks manual certificates before deployment",
+    (mode) => {
+      const custom = { ...relay, port: "8443", stunPort: "3479" };
+      const script = buildDeployment({ ...options, mode, relay: custom });
+      const before = script.slice(0, script.indexOf("/interface/veth/add"));
+      expect(before).toContain("/certs/relay.example.org");
+      expect(before).toContain("name=$hpIdentity");
+      expect(before).toContain("listen-port=3479");
+      expect(before).not.toMatch(/port="?(80|443)\b/);
+      expect(script).toContain("-certmode=manual");
+      expect(script).toContain("-a=:443 -http-port=-1 -stun-port=3478");
+      const rules = script.split("\r\n").filter((line) => line.includes("nat/add chain=dstnat"));
+      expect(rules).toHaveLength(2);
+      expect(rules[0]).toContain(
+        "protocol=tcp dst-port=8443 action=dst-nat to-addresses=172.31.255.6 to-ports=443",
+      );
+      expect(rules[1]).toContain(
+        "protocol=udp dst-port=3479 action=dst-nat to-addresses=172.31.255.6 to-ports=3478",
+      );
+      expect(load(buildRelayMap(custom))).toMatchObject({
+        regions: { 901: { nodes: [{ derpport: 8443, stunport: 3479, canport80: false }] } },
+      });
+    },
+  );
+  test("blocks a shared WireGuard and STUN listener on hybrid routers", () => {
+    expect(() =>
+      buildDeployment({ ...options, mode: "hybrid", relay: { ...relay, stunPort: "41641" } }),
+    ).toThrow();
+  });
   test("generates a standalone YAML region with numeric IDs, matching DNS and ports", () => {
     expect(load(buildRelayMap(relay))).toEqual({
       regions: {
@@ -249,6 +292,13 @@ describe("MikroTik deployments", () => {
     { hostname: "127.0.0.1" },
     { hostname: "-a.net" },
     { hostname: "$host.net" },
+    { port: "0" },
+    { port: "80" },
+    { port: "08443" },
+    { port: "65536" },
+    { port: "8443;:put 1" },
+    { stunPort: "abc" },
+    { stunPort: "" },
     { region: "0900" },
     { region: "0" },
     { region: "65536" },

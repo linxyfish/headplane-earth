@@ -7,6 +7,8 @@
 
 ## Changes
 
+- Track unpublished DERP relays, run public DNS, TLS, DERP and STUN checks and inspect regional device reports. Relay-only MikroTik installers can optionally report their installation stage over HTTPS.
+- Open DERP to manage compatible single-node policy regions and export a MikroTik installer without creating a device key. Use a custom public TLS port with a manual certificate to keep existing web services on ports 80 and 443. Machines now has a separate MikroTik node shortcut.
 - In Settings → Auth keys, delete a key after confirmation or edit an active key's description, expiration, tags and device options on a compatible server. Existing devices keep their settings.
 - In Settings → Auth keys → MikroTik, download a RouterOS installer for a node, a DERP relay or both. Relay modes pull `docker.aab.icu/derper:v1.102.5` by default, retain the local archive option, include a separate region YAML and check clients through Headscale. Node installers can prompt for a key on the router or include a newly created key.
 

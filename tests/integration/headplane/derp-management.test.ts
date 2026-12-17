@@ -1,0 +1,119 @@
+import { expect, test, vi } from "vitest";
+
+import { loader, action } from "~/routes/derp/management";
+import { action as progress } from "~/routes/derp/progress";
+
+import { createTailnet } from "../../harness/tailnet";
+import { statusOf } from "../../support/app";
+
+const form = {
+  intent: "create",
+  region: "900",
+  hostname: "relay.example.com",
+  port: "443",
+  stunPort: "3478",
+  canPort80: "true",
+};
+const policy = '// retained\n{"acls":[]}';
+
+test("file policies remain available for export but reject writes", async () => {
+  await using net = await createTailnet({ policyFile: policy });
+  const app = await net.headplane();
+  const { cookie: as } = await app.signIn("owner");
+  const page = (await app.call(loader, "/derp", { as })) as Awaited<ReturnType<typeof loader>>;
+  expect(page).toMatchObject({ url: expect.any(String), writable: false });
+  expect(
+    statusOf(await app.call(action, "/derp", { as, form: { ...form, revision: page.revision } })),
+  ).toBe(403);
+  expect((await net.api.policy.get()).policy).toBe(policy);
+});
+
+test("track an unpublished relay on a file policy without exposing or replaying its progress secret", async () => {
+  await using net = await createTailnet({ policyFile: policy });
+  const app = await net.headplane();
+  const { cookie: as } = await app.signIn("network_admin");
+  const auditor = (await app.signIn("auditor")).cookie;
+  const token = "a".repeat(64);
+  const track = { ...form, intent: "track", token };
+  const load = async () =>
+    (await app.call(loader, "/derp", { as: auditor })) as Awaited<ReturnType<typeof loader>>;
+  const send = (stage: string, secret = token) =>
+    app.call(progress, "/api/derp-progress", {
+      form: {},
+      headers: { authorization: "Bearer " + secret, "x-derp-stage": stage },
+    });
+  expect(statusOf(await app.call(action, "/derp", { as: auditor, form: track }))).toBe(403);
+  expect(
+    statusOf(await app.call(action, "/derp", { as, form: { ...track, hostname: "127.0.0.1" } })),
+  ).toBe(400);
+  expect(await app.call(action, "/derp", { as, form: track })).toMatchObject({ ok: true });
+  const page = await load();
+  expect(page.deployments).toMatchObject([{ region: 900, hostname: form.hostname, stage: 0 }]);
+  expect(JSON.stringify(page)).not.toContain(token);
+  expect(page.deployments[0]).not.toHaveProperty("tokenHash");
+  expect(statusOf(await send("1", "b".repeat(64)))).toBe(403);
+  const clock = vi.spyOn(Date, "now").mockReturnValue(page.deployments[0].expires! + 1);
+  try {
+    expect(statusOf(await send("2"))).toBe(403);
+  } finally {
+    clock.mockRestore();
+  }
+  expect(statusOf(await send("2"))).toBe(204);
+  expect(statusOf(await send("1"))).toBe(403);
+  expect(statusOf(await send("3-failed"))).toBe(204);
+  expect(statusOf(await send("5"))).toBe(403);
+  expect((await load()).deployments).toMatchObject([{ stage: 3, failed: true }]);
+  expect(
+    await app.call(action, "/derp", { as, form: { ...form, intent: "forget" } }),
+  ).toMatchObject({ ok: true });
+  expect((await load()).deployments).toHaveLength(0);
+  expect((await net.api.policy.get()).policy).toBe(policy);
+});
+
+test.runIf(process.env.HP_TEST_DIY_IMAGE)(
+  "only network writers can edit an existing policy and stale forms never replace ACL changes",
+  async () => {
+    await using net = await createTailnet({ diyImage: process.env.HP_TEST_DIY_IMAGE });
+    const app = await net.headplane();
+    const { cookie: as } = await app.signIn("network_admin");
+    const load = async () =>
+      (await app.call(loader, "/derp", { as })) as Awaited<ReturnType<typeof loader>>;
+    const save = async (revision: string, extra: Record<string, string> = {}) =>
+      app.call(action, "/derp", { as, form: { ...form, revision, ...extra } });
+    expect((await load()).writable).toBe(false);
+    expect(statusOf(await save(""))).toBe(403);
+    await net.api.policy.set(policy);
+    const page = await load();
+    expect(page).toMatchObject({ writable: true });
+    const auditor = (await app.signIn("auditor")).cookie;
+    expect(await app.call(loader, "/derp", { as: auditor })).toMatchObject({ writable: false });
+    expect(
+      statusOf(
+        await app.call(action, "/derp", {
+          as: auditor,
+          form: { ...form, revision: page.revision },
+        }),
+      ),
+    ).toBe(403);
+    expect(statusOf(await save(page.revision, { region: "999" }))).toBe(400);
+    expect(statusOf(await save(page.revision, { port: "65536" }))).toBe(400);
+    expect(await save(page.revision)).toMatchObject({ ok: true });
+    const created = await load();
+    expect(created.regions).toContainEqual(
+      expect.objectContaining({ id: 900, editable: true, hostname: form.hostname }),
+    );
+    expect(await save(created.revision, { intent: "update", port: "8443" })).toMatchObject({
+      ok: true,
+    });
+    const changed = await net.api.policy.get();
+    expect(changed.policy).toContain("// retained");
+    expect(changed.policy).toContain("8443");
+    const stale = await load();
+    const replacement = "// newer\n" + changed.policy;
+    await net.api.policy.set(replacement);
+    expect(statusOf(await save(stale.revision, { intent: "remove" }))).toBe(409);
+    expect((await net.api.policy.get()).policy).toBe(replacement);
+    expect(await save((await load()).revision, { intent: "remove" })).toMatchObject({ ok: true });
+    expect((await net.api.policy.get()).policy).not.toContain(form.hostname);
+  },
+);

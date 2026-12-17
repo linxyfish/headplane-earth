@@ -11,6 +11,8 @@ export const relayRepository = "derper:v1.102.5";
 
 export interface RelayOptions {
   offline?: boolean;
+  port?: string;
+  stunPort?: string;
   hostname: string;
   wan: string;
   region: string;
@@ -39,7 +41,18 @@ export function validRegion(id: string) {
   return /^[1-9]\d{0,4}$/.test(id) && Number(id) <= 65535;
 }
 
-export function buildRelayMap({ hostname, region }: RelayOptions) {
+export function validPort(value: string) {
+  return /^[1-9]\d{0,4}$/.test(value) && Number(value) <= 65535;
+}
+
+export function validRelayPorts(port: string, stunPort: string, hybrid = false) {
+  return (
+    validPort(port) && port !== "80" && validPort(stunPort) && !(hybrid && stunPort === "41641")
+  );
+}
+
+export function buildRelayMap({ hostname, region, port = "443", stunPort = "3478" }: RelayOptions) {
+  if (!validRelayPorts(port, stunPort)) throw new Error("Invalid DERP ports");
   if (!validHostname(hostname, "") || !validRegion(region)) throw new Error("Invalid DERP region");
   return `regions:
   ${region}:
@@ -50,9 +63,9 @@ export function buildRelayMap({ hostname, region }: RelayOptions) {
       - name: ${region}a
         regionid: ${region}
         hostname: "${hostname}"
-        derpport: 443
-        stunport: 3478
-        canport80: true
+        derpport: ${port}
+        stunport: ${stunPort}
+        canport80: ${port === "443"}
 `;
 }
 
@@ -63,12 +76,6 @@ const images = [
   ["arm", "arm", "cb32688f3de312114a73875f3b9b42a846aab1d1b0382ca6d1f2315154c92b1a"],
   ["x86", "386", "e04676524c33db7e82c8f7cba4d586013d5d8e0fff422408ee6c3f8cc4281450"],
 ];
-const ports = [
-  ["tcp", 443],
-  ["tcp", 80],
-  ["udp", 3478],
-] as const;
-
 // RouterOS uses one global registry for all containers. Let the operator
 // switch it after node enrollment without reading or overwriting credentials.
 function relaySource(offline: boolean, hybrid: boolean) {
@@ -100,16 +107,22 @@ ${check}
   };
 }
 
-export function buildDeployment(options: Deployment) {
+export interface InstallProgress {
+  url: string;
+  token: string;
+}
+
+export function buildDeployment(options: Deployment, progress?: InstallProgress) {
   if (options.mode === "node") return buildMikroTikScript(options);
   const {
     server,
-    relay: { hostname, wan, region },
+    relay: { hostname, wan, region, port = "443", stunPort = "3478" },
   } = options;
   if (
     !validRelayServer(server) ||
     !validHostname(hostname, server) ||
     !validRegion(region) ||
+    !validRelayPorts(port, stunPort, options.mode === "hybrid") ||
     !validWan(wan)
   ) {
     throw new Error("Invalid MikroTik relay parameters");
@@ -117,12 +130,54 @@ export function buildDeployment(options: Deployment) {
   // Enclose both installers in one block. A failed preflight or login stops the import.
   const client =
     options.mode === "hybrid" ? buildMikroTikScript(options).replaceAll("\r\n", "\n") : "";
+  if (
+    progress &&
+    (options.mode !== "derp" ||
+      !validRelayServer(progress.url) ||
+      !/^[a-f0-9]{64}$/.test(progress.token))
+  )
+    throw new Error("Invalid progress destination");
+  // Best-effort only. Import failures still reach the terminal, never the HTTP payload.
+  const start = progress
+    ? `    :local hpStage 1
+    :local hpReport do={
+        :do {
+            /tool/fetch url="${progress.url}" http-method=post http-header-field="Authorization: Bearer ${progress.token},X-Derp-Stage: $1" http-max-redirect-count=0 check-certificate=yes duration=3s output=none
+        } on-error={ :put "Headplane progress unavailable. Continuing installation." }
+    }
+    :onerror hpReason in={
+    $hpReport $hpStage
+`
+    : "";
+  const stage = (value: number) =>
+    progress ? `    :set hpStage ${value}\n    $hpReport $hpStage\n` : "";
+  const end = progress
+    ? `    } do={
+        $hpReport ($hpStage . "-failed")
+        :error $hpReason
+    }
+`
+    : "";
   const image = relaySource(options.relay.offline === true, options.mode === "hybrid");
   const verify = server.replace(/\/+$/, "") + "/verify";
-  const args = `-hostname=${hostname} -certmode=letsencrypt -certdir=/data/certs -c=/data/derper.key -a=:443 -http-port=80 -stun-port=3478 -verify-client-url=${verify} -verify-client-url-fail-open=false`;
-  return `# Headplane - RouterOS 7.24+ - DERP ${region}${options.mode === "hybrid" && options.key !== null ? " - contains a secret. Delete after import." : ""}
+  const automatic = port === "443";
+  const ports = [
+    ["tcp", port, "443"],
+    ["udp", stunPort, "3478"],
+  ];
+  if (automatic) ports.push(["tcp", "80", "80"]);
+  const storageCheck = automatic
+    ? '    :if ([:len [/file/find where name=$hpRelayRoot or name=$hpRelayState]] > 0) do={ :error "Existing DERP data on disk" }'
+    : `    :local hpCertBase ($hpRelayState . "/certs/${hostname}")
+    :local hpCert ($hpCertBase . ".crt")
+    :local hpPrivate ($hpCertBase . ".key")
+    :local hpIdentity ($hpRelayState . "/derper.key")
+    :if ([:len [/file/find where name=$hpRelayRoot or name=$hpIdentity]] > 0) do={ :error "Existing DERP data on disk" }
+    :if ([:len [/file/find where name=$hpCert]] != 1 || [:len [/file/find where name=$hpPrivate]] != 1) do={ :error ("Upload TLS chain and private key: " . $hpCert . " and " . $hpPrivate) }`;
+  const args = `-hostname=${hostname} -certmode=${automatic ? "letsencrypt" : "manual"} -certdir=/data/certs -c=/data/derper.key -a=:443 -http-port=${automatic ? "80" : "-1"} -stun-port=3478 -verify-client-url=${verify} -verify-client-url-fail-open=false`;
+  return `# Headplane - RouterOS 7.24+ - DERP ${region}${progress || (options.mode === "hybrid" && options.key !== null) ? " - contains a secret. Delete after import." : ""}
 {
-${image.preflight}
+${start}${image.preflight}
     :if ([:len [/interface/find where name="${wan}"]] != 1) do={ :error "DERP WAN interface not found" }
     :if ([:len [/container/find where name="hp-derper"]] > 0 || [:len [/interface/find where name="hp-derp-veth"]] > 0 || [:len [/container/mounts/find where list="hp-derp"]] > 0 || [:len [/ip/firewall/nat/find where comment="hp-derper"]] > 0) do={ :error "Review existing hp-derper resources before importing" }
     :foreach hpAddress in=[/ip/address/find] do={
@@ -130,7 +185,7 @@ ${image.preflight}
         :local hpNetwork ([/ip/address/get $hpAddress network] . [:pick $hpCIDR [:find $hpCIDR "/"] [:len $hpCIDR]])
         :if (172.31.255.5 in $hpNetwork || 172.31.255.6 in $hpNetwork) do={ :error "DERP network 172.31.255.4/30 overlaps an existing address" }
     }
-    :if ([:len [/interface/wireguard/find where listen-port=3478]] > 0) do={ :error "UDP 3478 already in use" }
+    :if ([:len [/interface/wireguard/find where listen-port=${stunPort}]] > 0) do={ :error "UDP ${stunPort} already in use" }
 ${ports.map(([proto, port]) => `    :if ([:len [/ip/service/find where port=${port} and proto=${proto} and !disabled]] > 0 || [:len [/ip/firewall/nat/find where chain=dstnat and protocol=${proto} and dst-port="${port}" and !disabled]] > 0) do={ :error "DERP ${proto} ${port} conflicts with a service or NAT rule" }`).join("\n")}
     :local hpRelayRoot ""
     :local hpRelayState ""
@@ -139,9 +194,9 @@ ${selectStorage(128)}
             ${client ? ':if ([:len [/container/find where name="hp-tailscale"]] = 0 && $hpBest < (384 * 1024 * 1024)) do={ :error "Insufficient space for both containers" }' : ""}
             :set hpRelayRoot ($hpPrefix . "hp-derp-root")
             :set hpRelayState ($hpPrefix . "hp-derp-state")
-            :if ([:len [/file/find where name=$hpRelayRoot or name=$hpRelayState]] > 0) do={ :error "Existing DERP data on disk" }
     }
-${client}${image.beforeInstall}    /interface/veth/add name=hp-derp-veth address=172.31.255.6/30 gateway=172.31.255.5
+${storageCheck}
+${client}${image.beforeInstall}${stage(2)}    /interface/veth/add name=hp-derp-veth address=172.31.255.6/30 gateway=172.31.255.5
     /container/add name=hp-derper interface=hp-derp-veth root-dir=$hpRelayRoot ${image.source} start-on-boot=no logging=yes cmd="${args}"
     :local hpRelayWait 0
     :while ([:len [/container/find where name="hp-derper" and stopped]] = 0) do={
@@ -151,7 +206,7 @@ ${client}${image.beforeInstall}    /interface/veth/add name=hp-derp-veth address
     }
     :local hpRelay [/container/find where name="hp-derper"]
     :if ([/container/get $hpRelay image-id] != $hpRelayID || [/container/get $hpRelay default-entrypoint] != "/derper") do={ :error "Unexpected derper image. Not starting." }
-    /ip/address/add address=172.31.255.5/30 interface=hp-derp-veth comment="hp-derper"
+${stage(3)}    /ip/address/add address=172.31.255.5/30 interface=hp-derp-veth comment="hp-derper"
     /ip/firewall/nat/add chain=srcnat src-address=172.31.255.6/32 action=masquerade comment="hp-derper"
     /container/mounts/add list=hp-derp src=$hpRelayState dst=/data
     /container/set $hpRelay mountlists=hp-derp
@@ -159,8 +214,8 @@ ${client}${image.beforeInstall}    /interface/veth/add name=hp-derp-veth address
     :delay 5s
     :if ([:len [/container/find where name="hp-derper" and running]] != 1) do={ :error "DERP failed to start. Check container logs." }
     /container/set $hpRelay start-on-boot=yes
-${ports.map(([proto, port]) => `    /ip/firewall/nat/add chain=dstnat in-interface="${wan}" dst-address-type=local protocol=${proto} dst-port=${port} action=dst-nat to-addresses=172.31.255.6 to-ports=${port} comment="hp-derper"`).join("\n")}
-    :put "DERP process running. Test HTTPS and STUN from outside, then add region ${region} to Headscale."
+${stage(4)}${ports.map(([proto, port, target]) => `    /ip/firewall/nat/add chain=dstnat in-interface="${wan}" dst-address-type=local protocol=${proto} dst-port=${port} action=dst-nat to-addresses=172.31.255.6 to-ports=${target} comment="hp-derper"`).join("\n")}
+${stage(5)}${end}    :put "DERP process running. Test HTTPS and STUN from outside, then add region ${region} to Headscale."
 }
 `.replaceAll("\n", "\r\n");
 }

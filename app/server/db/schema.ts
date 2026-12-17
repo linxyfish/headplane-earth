@@ -2,6 +2,23 @@ import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 import { HostInfo } from "~/types";
 
+import type { ProbeResult } from "../derp-probe";
+
+export const derpDeployments = sqliteTable("derp_deployments", {
+  id: text("id").primaryKey(),
+  region: integer("region").notNull(),
+  hostname: text("hostname").notNull(),
+  port: integer("port").notNull(),
+  stunPort: integer("stun_port").notNull(),
+  tokenHash: text("token_hash").unique(),
+  expires: integer("expires"),
+  stage: integer("stage").notNull().default(0),
+  failed: integer("failed", { mode: "boolean" }).notNull().default(false),
+  updated: integer("updated").notNull(),
+  checked: integer("checked"),
+  result: text("result", { mode: "json" }).$type<ProbeResult>(),
+});
+
 export const hostInfo = sqliteTable("host_info", {
   host_id: text("host_id").primaryKey(),
   payload: text("payload", { mode: "json" }).$type<HostInfo>(),

@@ -1,0 +1,300 @@
+import { createHash } from "node:crypto";
+
+import { and, desc, eq } from "drizzle-orm";
+import type { RouterContextProvider } from "react-router";
+import * as v from "valibot";
+
+import {
+  agentsContext,
+  appConfigContext,
+  authContext,
+  dbContext,
+  derpWriteContext,
+  headscaleConfigContext,
+  headscaleContext,
+  requestApiContext,
+} from "~/server/context";
+import { derpDeployments as table } from "~/server/db/schema";
+import { probeDerp } from "~/server/derp-probe";
+import type { HeadscaleClient } from "~/server/headscale/api";
+import { gte } from "~/server/headscale/api/server-version";
+import { derpResource } from "~/server/headscale/live-store";
+import { ActionError, createAction } from "~/server/web/actions";
+import { Capabilities } from "~/server/web/roles";
+import {
+  changeDerpPolicy,
+  DerpPolicyError,
+  readDerpPolicy,
+  validDerpHost,
+  type Change,
+  type Region,
+} from "~/utils/derp-policy";
+import { ok } from "~/utils/form";
+
+import type { Route } from "./+types/overview";
+
+const read = Capabilities.read_network | Capabilities.read_policy;
+const write = read | Capabilities.write_network | Capabilities.write_policy;
+
+async function snapshot(context: Readonly<RouterContextProvider>, api: HeadscaleClient) {
+  const config = context.get(appConfigContext).headscale;
+  const url = config.public_url ?? config.url;
+  const agent = context.get(agentsContext);
+  const embedded = context.get(headscaleConfigContext).getEmbeddedDerpRegionId();
+  // Read the current map before the policy so a stale polling cache can't hide collisions.
+  const report = await derpResource.fetch(api);
+  const live =
+    typeof report === "string"
+      ? agent.state === "enabled"
+        ? agent.value.derp()?.regions
+        : undefined
+      : report.regions;
+  // Keep observed map membership separate from synthetic embedded and policy rows.
+  const source = typeof report !== "string" ? "headscale" : live ? "agent" : report;
+  const samples = new Map<number, { count: number; latest: number }>();
+  if (typeof report !== "string") {
+    for (const device of Object.values(report.reports)) {
+      const seen = new Set(
+        Object.keys(device.latency ?? {}).map((key) => Number(key.split("-")[0])),
+      );
+      for (const id of seen) {
+        const previous = samples.get(id);
+        samples.set(id, {
+          count: (previous?.count ?? 0) + 1,
+          latest: Math.max(previous?.latest ?? 0, Date.parse(device.receivedAt ?? "") || 0),
+        });
+      }
+    }
+  }
+  const reported: Region[] = (live ?? []).map(({ id, code, name, servers }) => ({
+    id,
+    code,
+    name,
+    servers,
+    source: id === embedded ? "embedded" : "reported",
+    editable: false,
+  }));
+  if (embedded && !reported.some((r) => r.id === embedded)) {
+    reported.push({
+      id: embedded,
+      code: "",
+      name: "Headscale",
+      servers: 1,
+      source: "embedded",
+      editable: false,
+    });
+  }
+  const current = await api.policy.get().catch(() => null);
+  let policy: ReturnType<typeof readDerpPolicy> | undefined;
+  let reason: string | null = null;
+  try {
+    if (!current?.policy?.trim())
+      throw new DerpPolicyError(
+        "An existing ACL policy is required. Check the Headscale policy API.",
+      );
+    policy = readDerpPolicy(current.policy, url);
+    if (!current.updatedAt || !Number.isFinite(current.updatedAt.getTime()))
+      reason = "The ACL policy is read-only.";
+    else if (
+      !policy.hasMap &&
+      !gte(context.get(headscaleContext).version, "0.30.0") &&
+      typeof report === "string"
+    )
+      reason = "This Headscale version does not support derpMap policies.";
+    else if (!live)
+      reason = "The current DERP map is unavailable. Region conflicts cannot be checked.";
+    else if (new Set(reported.map((r) => r.id)).size !== reported.length)
+      reason = "The reported DERP map has duplicate region IDs.";
+  } catch (error) {
+    if (!(error instanceof DerpPolicyError)) throw error;
+    reason = error.message;
+  }
+  const revision = policy ? createHash("sha256").update(policy.text).digest("hex") : "";
+  const observed = (live ?? []).map(({ id, code, servers, noMeasure }) => ({
+    id,
+    code,
+    servers,
+    noMeasure,
+    sample: samples.get(id),
+  }));
+  return { url, policy, reported, revision, reason, source, observed };
+}
+
+export async function loader({ request, context }: Route.LoaderArgs) {
+  const auth = context.get(authContext);
+  const principal = await auth.requireCapability(request, read);
+  const { api } = await context.get(requestApiContext)(request);
+  const state = await snapshot(context, api);
+  const reason = auth.can(principal, write)
+    ? state.reason
+    : "You need network and policy write access to edit regions.";
+  const merged = new Map(state.reported.map((r) => [r.id, r]));
+  for (const region of state.policy?.regions ?? []) {
+    const editable = !reason && region.editable && merged.get(region.id)?.source !== "embedded";
+    merged.set(region.id, { ...region, editable });
+  }
+  return {
+    url: state.url,
+    canCheck: auth.can(principal, write),
+    source: state.source,
+    observed: state.observed,
+    refreshed: Date.now(),
+    deployments: (
+      await context.get(dbContext).select().from(table).orderBy(desc(table.updated))
+    ).map(({ tokenHash: _secret, ...record }) => record),
+    writable: !reason,
+    revision: state.revision,
+    regions: [...merged.values()].sort((a, b) => a.id - b.id),
+    reason,
+  };
+}
+
+const target = {
+  revision: v.string(),
+  region: v.pipe(v.string(), v.regex(/^9\d{2}$/, "Use a region ID from 900 to 999.")),
+};
+const port = v.pipe(
+  v.string(),
+  v.regex(/^[1-9]\d{0,4}$/, "Enter a port from 1 to 65535."),
+  v.transform(Number),
+  v.maxValue(65535),
+);
+const fields = {
+  ...target,
+  hostname: v.string(),
+  port: v.pipe(
+    port,
+    v.check((value) => value !== 80, "Port 80 cannot be used for DERP TLS."),
+  ),
+  stunPort: port,
+  canPort80: v.pipe(
+    v.picklist(["true", "false"]),
+    v.transform((value) => value === "true"),
+  ),
+};
+
+// The policy API has no conditional PUT. Reject overlapping edits on this server
+// and check the whole document again immediately before writing.
+async function save(
+  context: Readonly<RouterContextProvider>,
+  api: HeadscaleClient,
+  change: Change & { revision: string },
+) {
+  const writeState = context.get(derpWriteContext);
+  if (writeState.pending)
+    throw new ActionError("Another DERP update is in progress. Reload and retry.", 409);
+  writeState.pending = true;
+  try {
+    const { policy, revision, reason, reported } = await snapshot(context, api);
+    if (!policy || reason) throw new ActionError(reason ?? "Policy unavailable.", 403);
+    if (revision !== change.revision)
+      throw new ActionError("The policy changed. Reload and retry.", 409);
+    const next = changeDerpPolicy(policy, change, reported);
+    if (next === policy.text) throw new ActionError("No changes to save.");
+    await api.policy.set(next);
+    return ok("DERP policy updated");
+  } catch (error) {
+    if (error instanceof DerpPolicyError) throw new ActionError(error.message);
+    throw error;
+  } finally {
+    writeState.pending = false;
+  }
+}
+
+const endpoint = {
+  region: v.pipe(v.string(), v.regex(/^[1-9]\d{0,4}$/), v.transform(Number), v.maxValue(65535)),
+  hostname: v.string(),
+  port: fields.port,
+  stunPort: port,
+};
+
+type Endpoint = v.InferOutput<v.ObjectSchema<typeof endpoint, undefined>>;
+
+async function record(
+  context: Readonly<RouterContextProvider>,
+  input: Endpoint,
+  intent: "track" | "check" | "forget",
+  token?: string,
+) {
+  const { hostname, region, port, stunPort } = input;
+  const id = [region, hostname, port, stunPort].join(":");
+  const db = context.get(dbContext);
+  if (intent === "forget") {
+    await db.delete(table).where(eq(table.id, id));
+    return ok();
+  }
+  const config = context.get(appConfigContext).headscale;
+  if (!validDerpHost(hostname, config.public_url ?? config.url))
+    throw new ActionError("Use a dedicated public DERP hostname.");
+  const state = context.get(derpWriteContext);
+  const now = Date.now();
+  if (intent === "check" && (state.probing || state.nextProbe > now))
+    throw new ActionError("A check is running or was just requested. Retry in 10 seconds.", 429);
+  const tokenHash = token ? createHash("sha256").update(token).digest("hex") : null;
+  const install = tokenHash
+    ? { tokenHash, expires: now + 3600000, stage: 0, failed: false, result: null, checked: null }
+    : {};
+  try {
+    db.transaction((tx) => {
+      const rows = tx.select({ id: table.id }).from(table).all();
+      if (rows.length >= 100 && !rows.some((row) => row.id === id))
+        throw new ActionError("Remove an old deployment before adding another.");
+      tx.insert(table)
+        .values({ id, hostname, region, port, stunPort, updated: now, ...install })
+        .onConflictDoUpdate({ target: table.id, set: { updated: now, ...install } })
+        .run();
+    });
+  } catch (error) {
+    if (error instanceof ActionError) throw error;
+    throw new ActionError("Could not save this deployment. Retry with a new script.", 409);
+  }
+  if (intent === "track") return ok();
+  state.nextProbe = now + 10000;
+  state.probing = true;
+  try {
+    const result = await probeDerp({ hostname, port, stunPort });
+    const checked = Date.now();
+    // A newer check, fresh installer or removal supersedes an in-flight result.
+    const saved = await db
+      .update(table)
+      .set({ checked, result })
+      .where(and(eq(table.id, id), eq(table.updated, now)))
+      .returning({ id: table.id });
+    if (!saved.length)
+      throw new ActionError("Deployment changed during the check. Please retry.", 409);
+    return ok();
+  } catch (error) {
+    if (error instanceof ActionError) throw error;
+    throw new ActionError("The relay check was interrupted. Please retry.", 503);
+  } finally {
+    state.probing = false;
+  }
+}
+
+export const action = createAction({
+  capability: write,
+  async setup({ request, context }) {
+    const { principal, api } = await context.get(requestApiContext)(request);
+    return { principal, api, context };
+  },
+  intents: {
+    track: {
+      fields: { ...endpoint, token: v.optional(v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/))) },
+      handler: (input, { context }) => record(context, input, "track", input.token),
+    },
+    check: { fields: endpoint, handler: (input, { context }) => record(context, input, "check") },
+    forget: { fields: endpoint, handler: (input, { context }) => record(context, input, "forget") },
+    create: {
+      fields,
+      handler: (input, { context, api }) => save(context, api, { ...input, intent: "create" }),
+    },
+    update: {
+      fields,
+      handler: (input, { context, api }) => save(context, api, { ...input, intent: "update" }),
+    },
+    remove: {
+      fields: target,
+      handler: (input, { context, api }) => save(context, api, { ...input, intent: "remove" }),
+    },
+  },
+});

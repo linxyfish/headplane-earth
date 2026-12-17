@@ -10,6 +10,29 @@ round-trip times. A server with the optional DERP reports API can supply the
 map and machine reports on its own. Enable the [Headplane Agent](/features/agent)
 for active tests and connection paths.
 
+## Track deployment and check a relay
+
+Open **DERP** with network and policy read access. A standalone DERP server does not register as a machine. A relay installed before tracking was available can be checked without reinstalling. Enter its dedicated DNS name, region ID, public TLS port and public STUN port, then select **Run checks**. Select **Check another** if other relays are already tracked. For supported single-node policy regions, select the hostname to fill the form.
+
+Network and policy writers can check and track relays even with a read-only Headscale policy. Headplane stores up to 100 distinct endpoints and their latest results in its own database, visible to DERP readers. Exports from either MikroTik entry point save these fields by default for writers. Disable **Track this export in DERP** for a local-only export. **Stop tracking** removes the record and revokes pending reports. Neither operation modifies the router or publishes a region.
+
+- **RouterOS** displays the last stage sent by an opted-in installer. Without a report, inspect the router terminal. Import completion only confirms startup during installation.
+- **Public checks** run from the Headplane host, once per request, with a ten-second minimum interval per instance. All DNS answers must be public unicast. One address is tested, preferring IPv4. TLS verifies the hostname and trust chain. The DERP probe expects an empty HTTP 200 with wildcard CORS at `/derp/probe` and follows no redirects. STUN checks a UDP binding response. A private mapping can indicate source NAT on inbound packets. These checks do not exercise client authorization or peer traffic.
+- **DERP Map** compares the region ID against the reported map separately from saved policy. A matching ID alone cannot verify a hostname. A missing report source leaves publication unknown. Check the policy or the mounted region file if IDs conflict.
+- **Region samples** counts devices with latency reports for the region, once per device across both address families. The displayed date is the latest receipt time. No samples may mean an idle client or disabled measurements. Run `tailscale netcheck` on a client to confirm the region appears.
+
+The visible page refreshes every five seconds while awaiting an installer report and every 30 seconds otherwise. Refreshing does not send new probes. Check the last test time before using older results.
+
+## Manage a relay region
+
+Open **DERP** in the main navigation with network and policy read access. Search by region, ID or hostname and refresh to read the current map. The table combines the Headscale reports API (or Agent) with policy entries. An entry in the table does not prove that the relay is reachable.
+
+Choose **Add DERP relay** to prepare a [MikroTik script](/features/mikrotik) and download YAML. The region export and policy change need no WAN interface. Only a router install needs the interface name. Neither export creates a Headscale key or changes the running network.
+
+After deploying and testing the relay, use **Publish to DERP Map** to add a policy region. This requires network and policy write access, an existing writable database policy, support for `derpMap` and a map available for collision checks. Use an unused ID from 900 to 999. The region is published to connected devices. Confirm reception with `tailscale netcheck`. Avoid simultaneous edits in the ACL editor or other instances. The page rejects stale revisions, but the Headscale policy API does not offer atomic conditional writes.
+
+Use **Edit / export** for supported single-node policy regions. **Remove** deletes the policy entry after confirmation, which may reveal a region from another source. Neither changes containers or router rules. Embedded, upstream and complex regions remain read-only. For file policies, older servers or unavailable map data, export the YAML and add it to `derp.paths` instead.
+
 ## Data sources
 
 - **Machine reports** show the most recent STUN samples received from the selected machine. IPv4 and IPv6 samples are kept separate. Home marks the preferred relay. Fastest marks the lowest measured latency. Neither indicates a current route.
