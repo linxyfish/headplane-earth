@@ -158,6 +158,10 @@ headscale:
   # in the Web UI, but they cannot be changed.
   config_path: "/etc/headscale/config.yaml"
 
+  # For file-mode DERP publication, mount the entire configuration directory.
+  # Set this absolute path only when Headscale sees it under a different name.
+  # derp_map_dir: "/etc/headscale"
+
   # The API key used by Headplane for server-side operations.
   # This is required for password, OIDC, proxy and JWT authentication, and the
   # Headplane agent.

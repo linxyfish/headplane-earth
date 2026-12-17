@@ -197,6 +197,9 @@ export default function Page({ loaderData: data }: Route.ComponentProps) {
       ? t(entry.sample.count + " devices reported latency", entry.sample.count + " 台设备上报测速")
       : t("No samples yet", "暂无测速样本");
   }
+  const freeIds = Array.from({ length: 100 }, (_, i) => i + 900).filter(
+    (id) => !data.regions.some((r) => r.id === id || r.code.toLowerCase() === "mt-" + id),
+  );
   const filtered = data.regions.filter((r) =>
     [r.id, r.name, r.code, r.hostname].join(" ").toLowerCase().includes(query.trim().toLowerCase()),
   );
@@ -214,7 +217,7 @@ export default function Page({ loaderData: data }: Route.ComponentProps) {
         data={data}
         configure={(row) => <RelayDialog key={data.revision} data={data} draft={row} />}
       />
-      {data.reason && (
+      {data.reason && data.publishMode !== "file" && (
         <Callout variant="warning">
           {t(data.reason, reasons[data.reason] ?? data.reason)}{" "}
           {t("Local script and YAML export remain available.", "仍可生成脚本和区域 YAML。")}
@@ -238,6 +241,17 @@ export default function Page({ loaderData: data }: Route.ComponentProps) {
         </div>
       </div>
       <p className="text-muted mb-3 text-sm">
+        {data.source === "agent" || data.source === "headscale"
+          ? t(
+              freeIds.length + " available IDs in 900–999. ",
+              "900–999 中有 " + freeIds.length + " 个空闲编号。 ",
+            )
+          : null}
+        {data.publishMode === "file" &&
+          t(
+            "File publication requires a Headscale restart. ",
+            "当前通过文件发布，添加区域时需重启 Headscale。 ",
+          )}
         {t(
           "Only single-node policy regions can be edited here. Configured and embedded relays stay under server control.",
           "此处仅可编辑受支持的单节点策略区域。配置文件、上游和内置中继由服务器管理。",

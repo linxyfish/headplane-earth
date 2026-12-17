@@ -7,6 +7,7 @@
 
 ## Changes
 
+- Add a checked relay directly from DERP. The confirmation shows the saved endpoint and whether Headscale will restart. File-mode publication preserves existing maps and attempts rollback if the new region cannot be confirmed.
 - Track unpublished DERP relays, run public DNS, TLS, DERP and STUN checks and inspect regional device reports. Relay-only MikroTik installers can optionally report their installation stage over HTTPS.
 - Open DERP to manage compatible single-node policy regions and export a MikroTik installer without creating a device key. Use a custom public TLS port with a manual certificate to keep existing web services on ports 80 and 443. Machines now has a separate MikroTik node shortcut.
 - In Settings → Auth keys, delete a key after confirmation or edit an active key's description, expiration, tags and device options on a compatible server. Existing devices keep their settings.

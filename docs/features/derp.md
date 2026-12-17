@@ -23,6 +23,15 @@ Network and policy writers can check and track relays even with a read-only Head
 
 The visible page refreshes every five seconds while awaiting an installer report and every 30 seconds otherwise. Refreshing does not send new probes. Check the last test time before using older results.
 
+## Add a checked relay to the map
+
+Select **Add to DERP Map** on the tracked relay, review the endpoint and confirm. The shortcut requires network and policy write access and four successful public checks less than 15 minutes old. Warnings and skipped probes require a new test. Headplane reads the endpoint from the stored check, checks the latest map and rejects stale revisions and reserved IDs. The 100 IDs from 900 to 999 are candidates for this workflow. Each added region uses one ID. The page shows the free count from the available map and policy.
+
+- With a compatible writable database policy, the change uses the policy API. The map may take time to reflect the saved policy.
+- In file mode, enable a working Headscale restart integration and the authenticated DIY reports API. Mount the whole configuration directory read-write in Headplane and make it readable by Headscale. For different mount points set `headscale.derp_map_dir` in Headplane to the absolute path of that directory as seen by Headscale. Mounting the configuration file alone prevents atomic replacement. Check directory permissions before use.
+
+File publication creates `headplane-derp-<id>.yaml` beside the configuration and appends its path to `derp.paths`. Existing map files and the ACL stay unchanged. Confirmation restarts Headscale and briefly interrupts the control service. If the new region ID, code and server count cannot be confirmed, Headplane attempts to restore the previous configuration and restart again. Check service logs and the mounted files if recovery fails. Avoid concurrent external edits. To withdraw a file region, remove its path from the Headscale configuration and restart Headscale. Stopping tracking alone leaves the map unchanged.
+
 ## Manage a relay region
 
 Open **DERP** in the main navigation with network and policy read access. Search by region, ID or hostname and refresh to read the current map. The table combines the Headscale reports API (or Agent) with policy entries. An entry in the table does not prove that the relay is reachable.
@@ -31,7 +40,7 @@ Choose **Add DERP relay** to prepare a [MikroTik script](/features/mikrotik) and
 
 After deploying and testing the relay, use **Publish to DERP Map** to add a policy region. This requires network and policy write access, an existing writable database policy, support for `derpMap` and a map available for collision checks. Use an unused ID from 900 to 999. The region is published to connected devices. Confirm reception with `tailscale netcheck`. Avoid simultaneous edits in the ACL editor or other instances. The page rejects stale revisions, but the Headscale policy API does not offer atomic conditional writes.
 
-Use **Edit / export** for supported single-node policy regions. **Remove** deletes the policy entry after confirmation, which may reveal a region from another source. Neither changes containers or router rules. Embedded, upstream and complex regions remain read-only. For file policies, older servers or unavailable map data, export the YAML and add it to `derp.paths` instead.
+Use **Edit / export** for supported single-node policy regions. **Remove** deletes the policy entry after confirmation, which may reveal a region from another source. Neither changes containers or router rules. Embedded, upstream and complex regions remain read-only. When the shortcut is unavailable, export the YAML and add it to `derp.paths` manually.
 
 ## Data sources
 

@@ -12,6 +12,7 @@ import {
   derpWriteContext,
   headscaleConfigContext,
   headscaleContext,
+  integrationContext,
   requestApiContext,
 } from "~/server/context";
 import { derpDeployments as table } from "~/server/db/schema";
@@ -23,6 +24,7 @@ import { ActionError, createAction } from "~/server/web/actions";
 import { Capabilities } from "~/server/web/roles";
 import {
   changeDerpPolicy,
+  checkedRelay,
   DerpPolicyError,
   readDerpPolicy,
   validDerpHost,
@@ -30,6 +32,7 @@ import {
   type Region,
 } from "~/utils/derp-policy";
 import { ok } from "~/utils/form";
+import { buildRelayMap } from "~/utils/mikrotik-deployment";
 
 import type { Route } from "./+types/overview";
 
@@ -117,7 +120,35 @@ async function snapshot(context: Readonly<RouterContextProvider>, api: Headscale
     noMeasure,
     sample: samples.get(id),
   }));
-  return { url, policy, reported, revision, reason, source, observed };
+  const hs = context.get(headscaleConfigContext);
+  const files =
+    source === "headscale" &&
+    new Set(reported.map((r) => r.id)).size === reported.length &&
+    (!current?.policy?.trim() ? hs.noPolicyFile() || current !== null : policy && !policy.omit) &&
+    (!current?.updatedAt || !Number.isFinite(current.updatedAt.getTime())) &&
+    (await hs.derpRevision(config.derp_map_dir));
+  const publishMode = !reason
+    ? ("policy" as const)
+    : files && context.get(integrationContext)
+      ? ("file" as const)
+      : null;
+  const publishRevision = files
+    ? createHash("sha256")
+        .update(files + revision)
+        .digest("hex")
+    : revision;
+  return {
+    url,
+    policy,
+    reported,
+    revision,
+    reason,
+    source,
+    observed,
+    files,
+    publishMode,
+    publishRevision,
+  };
 }
 
 export async function loader({ request, context }: Route.LoaderArgs) {
@@ -137,6 +168,9 @@ export async function loader({ request, context }: Route.LoaderArgs) {
     url: state.url,
     canCheck: auth.can(principal, write),
     source: state.source,
+    publishMode: auth.can(principal, write) ? state.publishMode : null,
+    publishRevision: state.publishRevision,
+    hasIntegration: !!context.get(integrationContext),
     observed: state.observed,
     refreshed: Date.now(),
     deployments: (
@@ -178,18 +212,82 @@ const fields = {
 async function save(
   context: Readonly<RouterContextProvider>,
   api: HeadscaleClient,
-  change: Change & { revision: string },
+  change:
+    | (Change & { revision: string })
+    | {
+        intent: "publishChecked";
+        id: string;
+        checked: string;
+        revision: string;
+        mode: "file" | "policy";
+      },
 ) {
   const writeState = context.get(derpWriteContext);
   if (writeState.pending)
     throw new ActionError("Another DERP update is in progress. Reload and retry.", 409);
   writeState.pending = true;
   try {
-    const { policy, revision, reason, reported } = await snapshot(context, api);
+    const state = await snapshot(context, api);
+    const { policy, revision, reason, reported } = state;
+    if (change.intent === "publishChecked") {
+      if (state.publishMode !== change.mode || state.publishRevision !== change.revision)
+        throw new ActionError("Publication settings changed. Refresh before retrying.", 409);
+      const row = context.get(dbContext).select().from(table).where(eq(table.id, change.id)).get();
+      if (
+        !row ||
+        writeState.probing ||
+        String(row.checked) !== change.checked ||
+        !checkedRelay(row, Date.now())
+      )
+        throw new ActionError("Run all four public checks again before publishing.", 409);
+      const { region, hostname, port, stunPort } = row;
+      const create = {
+        intent: "create" as const,
+        region: String(region),
+        hostname,
+        port,
+        stunPort,
+        canPort80: port === 443,
+        revision,
+      };
+      if (change.mode === "file") {
+        const integration = context.get(integrationContext);
+        if (!state.files || !integration)
+          throw new ActionError("File publishing is unavailable.", 403);
+        // Apply the same host, reserved ID and code checks without writing the ACL.
+        changeDerpPolicy(policy ?? readDerpPolicy("{}", state.url), create, reported);
+        const yaml = buildRelayMap({
+          region: String(region),
+          hostname,
+          port: String(port),
+          stunPort: String(stunPort),
+          wan: "",
+        });
+        await context.get(headscaleConfigContext).addRegionFile({
+          region,
+          yaml,
+          revision: state.files,
+          remoteDir: context.get(appConfigContext).headscale.derp_map_dir,
+          restart: () => integration.onConfigChange(context.get(headscaleContext)),
+          visible: async () => {
+            const report = await derpResource.fetch(api);
+            return (
+              typeof report !== "string" &&
+              report.regions.some(
+                (r) => r.id === region && r.code === "mt-" + region && r.servers === 1,
+              )
+            );
+          },
+        });
+        return ok("DERP Map updated");
+      }
+      change = create;
+    }
     if (!policy || reason) throw new ActionError(reason ?? "Policy unavailable.", 403);
     if (revision !== change.revision)
       throw new ActionError("The policy changed. Reload and retry.", 409);
     const next = changeDerpPolicy(policy, change, reported);
+    // A policy write can precede propagation. The page shows map membership separately.
     if (next === policy.text) throw new ActionError("No changes to save.");
     await api.policy.set(next);
     return ok("DERP policy updated");
@@ -219,6 +317,8 @@ async function record(
   const { hostname, region, port, stunPort } = input;
   const id = [region, hostname, port, stunPort].join(":");
   const db = context.get(dbContext);
+  if (context.get(derpWriteContext).pending)
+    throw new ActionError("Another DERP update is in progress. Reload and retry.", 409);
   if (intent === "forget") {
     await db.delete(table).where(eq(table.id, id));
     return ok();
@@ -241,7 +341,14 @@ async function record(
         throw new ActionError("Remove an old deployment before adding another.");
       tx.insert(table)
         .values({ id, hostname, region, port, stunPort, updated: now, ...install })
-        .onConflictDoUpdate({ target: table.id, set: { updated: now, ...install } })
+        .onConflictDoUpdate({
+          target: table.id,
+          set: {
+            updated: now,
+            ...install,
+            ...(intent === "check" ? { checked: null, result: null } : {}),
+          },
+        })
         .run();
     });
   } catch (error) {
@@ -278,6 +385,16 @@ export const action = createAction({
     return { principal, api, context };
   },
   intents: {
+    publishChecked: {
+      fields: {
+        id: v.string(),
+        checked: v.string(),
+        revision: v.string(),
+        mode: v.picklist(["file", "policy"]),
+      },
+      handler: (input, { context, api }) =>
+        save(context, api, { ...input, intent: "publishChecked" }),
+    },
     track: {
       fields: { ...endpoint, token: v.optional(v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/))) },
       handler: (input, { context }) => record(context, input, "track", input.token),

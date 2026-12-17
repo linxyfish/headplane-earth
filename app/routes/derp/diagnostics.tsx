@@ -13,7 +13,7 @@ import ActionDialog from "~/components/action-dialog";
 import Button from "~/components/button";
 import Callout from "~/components/callout";
 import Input from "~/components/input";
-import { validDerpHost } from "~/utils/derp-policy";
+import { checkedRelay, validDerpHost } from "~/utils/derp-policy";
 import type { ActionResult } from "~/utils/form";
 import { useTranslation } from "~/utils/i18n";
 import { validRegion, validRelayPorts } from "~/utils/mikrotik-deployment";
@@ -190,8 +190,8 @@ function Milestones({ data, row }: { data: Data; row: RecordRow }) {
                     "策略已保存，运行地图中尚未看到该区域。",
                   )
                 : t(
-                    "ID absent. Publish after testing or use derp.paths and restart Headscale.",
-                    "尚未收录。自检后发布到策略，或将导出文件加入 derp.paths 并重启 Headscale。",
+                    "Not in the current map. Check the public endpoint before adding it.",
+                    "当前地图尚未收录该区域。请在公网自检通过后添加。",
                   )
               : !observed.servers
                 ? t("Region has no servers.", "区域没有可用的服务器配置。")
@@ -235,6 +235,114 @@ function Milestones({ data, row }: { data: Data; row: RecordRow }) {
     </ol>
   );
 }
+function PublishChecked({ data, row, busy }: { data: Data; row: RecordRow; busy: boolean }) {
+  const { t } = useTranslation();
+  const mode = data.publishMode;
+  const occupied = data.regions.find((r) => r.id === row.region);
+  const hint = (message: string) => (
+    <span className="text-muted mr-auto min-w-0 text-sm">{message}</span>
+  );
+  if (occupied) {
+    if (
+      occupied.source === "reported" &&
+      occupied.code === "mt-" + row.region &&
+      occupied.servers === 1
+    )
+      return hint(t("Region ID is in the live map.", "区域编号已收录到 DERP Map。"));
+    if (
+      occupied.source === "policy" &&
+      occupied.hostname === row.hostname &&
+      occupied.port === row.port &&
+      occupied.stunPort === row.stunPort
+    )
+      return hint(t("Already in policy", "已添加到策略"));
+    return hint(
+      t(
+        "Region ID already in use. Verify the existing endpoint.",
+        "此区域 ID 已占用，请核对已有端点。",
+      ),
+    );
+  }
+  if (row.region < 900 || row.region > 999)
+    return hint(
+      t("Choose a free region ID from 900 to 999.", "一键添加需使用 900–999 中的空闲编号。"),
+    );
+  if (
+    data.regions.some(
+      (r) => r.code.toLowerCase() === "mt-" + row.region || r.hostname === row.hostname,
+    )
+  )
+    return hint(t("Hostname or region code already in use.", "域名或区域代码已占用。"));
+  if (!checkedRelay(row, data.refreshed))
+    return hint(
+      t(
+        "All four public checks must pass within 15 minutes.",
+        "近 15 分钟内四项公网自检全部通过后可一键添加。",
+      ),
+    );
+  if (!mode)
+    return hint(
+      data.source !== "headscale" && !data.writable
+        ? t(
+            "Check the Headscale map and policy API or use YAML export.",
+            "请检查 Headscale 地图及策略接口，或导出区域 YAML。",
+          )
+        : !data.hasIntegration
+          ? t(
+              "File mode needs a Headscale restart integration. YAML export is available.",
+              "文件模式需要启用 Headscale 重启集成，也可导出区域 YAML。",
+            )
+          : t(
+              "Check policy and writable shared directory, or export YAML.",
+              "请检查策略及共享配置目录写权限，也可导出区域 YAML。",
+            ),
+    );
+  const file = mode === "file";
+  const title = t("Add to DERP Map", "添加到 DERP Map");
+  return (
+    <div className="mr-auto flex min-w-0 flex-wrap items-center gap-2">
+      <ActionDialog
+        title={title}
+        intent="publishChecked"
+        fields={{ id: row.id, checked: String(row.checked), mode, revision: data.publishRevision }}
+        isDisabled={busy}
+        description={
+          file
+            ? t(
+                "Append a new region file to derp.paths and restart Headscale. This may briefly interrupt the control service. The ACL stays unchanged.",
+                "将在 derp.paths 追加独立区域文件并重启 Headscale，控制服务会短暂中断。原有 ACL 保持不变。",
+              )
+            : t(
+                "Add this checked endpoint to the Headscale policy for all connected devices.",
+                "将此自检通过的端点加入 Headscale 策略，向所有已连接设备发布。",
+              )
+        }
+        submitLabel={
+          file
+            ? t("Add and restart Headscale", "确认添加并重启 Headscale")
+            : t("Confirm addition", "确认添加")
+        }
+        trigger={
+          <Button variant="primary" className="min-h-11" disabled={busy}>
+            {title}
+          </Button>
+        }
+      >
+        <p className="break-all">
+          #{row.region} · {row.hostname}
+          <br />
+          TCP {row.port} · UDP {row.stunPort}
+        </p>
+      </ActionDialog>
+      <span className="text-muted text-sm">
+        {file
+          ? t("Requires Headscale restart", "需重启 Headscale")
+          : t("Policy update", "策略发布")}
+      </span>
+    </div>
+  );
+}
+
 export default function Diagnostics({
   data,
   configure,
@@ -452,7 +560,7 @@ export default function Diagnostics({
                     className="min-h-11"
                     disabled={busy}
                     onClick={() => run(values(row))}
-                    variant="primary"
+                    variant={checkedRelay(row, data.refreshed) ? "secondary" : "primary"}
                   >
                     <Activity className="size-4" />
                     {t("Run checks", "状态自检")}
@@ -465,6 +573,7 @@ export default function Diagnostics({
             </div>
             {data.canCheck && (
               <div className="border-line flex flex-wrap items-center justify-end gap-2 border-t px-4 py-2">
+                <PublishChecked data={data} row={row} busy={busy} />
                 {configure(row)}
                 <ActionDialog
                   title={t("Stop tracking?", "停止跟踪？")}

@@ -136,6 +136,7 @@ const headscaleConfig = type({
   auto_probe: "boolean?",
   config_strict: "boolean = true",
   dns_records_path: "string?",
+  derp_map_dir: "string?",
   tls_cert_path: "string?",
 });
 
@@ -151,6 +152,7 @@ const partialHeadscaleConfig = type({
   auto_probe: "boolean?",
   config_strict: "boolean?",
   dns_records_path: "string?",
+  derp_map_dir: "string?",
   tls_cert_path: "string?",
 });
 

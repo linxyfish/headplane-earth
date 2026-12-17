@@ -15,6 +15,22 @@ import { validHostname } from "./mikrotik-deployment";
 
 export class DerpPolicyError extends Error {}
 
+// Only an all-green result for this exact deployment can use the shortcut.
+export function checkedRelay(
+  row: {
+    checked: number | null;
+    result: Record<"dns" | "tls" | "https" | "stun", { status: string }> | null;
+  },
+  now: number,
+) {
+  return (
+    row.checked !== null &&
+    now >= row.checked &&
+    now - row.checked < 15 * 60_000 &&
+    (["dns", "tls", "https", "stun"] as const).every((key) => row.result?.[key]?.status === "ok")
+  );
+}
+
 export interface Region {
   id: number;
   code: string;

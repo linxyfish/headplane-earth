@@ -1,8 +1,13 @@
+import { readFile } from "node:fs/promises";
+
 import { expect, test, vi } from "vitest";
+import { parse } from "yaml";
 
 import { loader, action } from "~/routes/derp/management";
 import { action as progress } from "~/routes/derp/progress";
+import { derpDeployments } from "~/server/db/schema";
 
+import { HARNESS_LABEL } from "../../harness/headscale";
 import { createTailnet } from "../../harness/tailnet";
 import { statusOf } from "../../support/app";
 
@@ -15,6 +20,100 @@ const form = {
   canPort80: "true",
 };
 const policy = '// retained\n{"acls":[]}';
+
+test.runIf(process.env.HP_TEST_DIY_IMAGE).each(["database", "file", "no ACL path"])(
+  "publish the exact checked deployment once through %s",
+  async (mode) => {
+    const file = mode !== "database";
+    const empty = mode === "no ACL path";
+    await using net = await createTailnet({
+      diyImage: process.env.HP_TEST_DIY_IMAGE,
+      ...(empty
+        ? { headscaleConfig: { policy: { mode: "file", path: "" } } }
+        : file
+          ? { policyFile: policy }
+          : {}),
+    });
+    if (!file) await net.api.policy.set(policy);
+    const app = await net.headplane({
+      config: {
+        headscale: { derp_map_dir: "/etc/headscale" },
+        integration: { docker: { enabled: true, container_label: HARNESS_LABEL + "=" + net.id } },
+      },
+    });
+    const { cookie: as } = await app.signIn("network_admin");
+    const auditor = (await app.signIn("auditor")).cookie;
+    const load = async () =>
+      (await app.call(loader, "/derp", { as })) as Awaited<ReturnType<typeof loader>>;
+    const id = "900:relay.example.com:8443:3479";
+    const checked = Date.now();
+    const valid = { status: "ok" as const, detail: "正常", detailEn: "OK" };
+    const result = { dns: valid, tls: valid, https: valid, stun: valid };
+    const db = app.ctx.db;
+    await db.insert(derpDeployments).values({
+      id,
+      hostname: form.hostname,
+      region: 900,
+      port: 8443,
+      stunPort: 3479,
+      updated: checked,
+    });
+    const page = await load();
+    const input = {
+      intent: "publishChecked",
+      id,
+      checked: String(checked),
+      revision: page.publishRevision,
+      mode: page.publishMode!,
+    };
+    const publish = (extra: Record<string, string> = {}, cookie = as) =>
+      app.call(action, "/derp", { as: cookie, form: { ...input, ...extra } });
+    expect(page.publishMode).toBe(file ? "file" : "policy");
+    expect(statusOf(await publish())).toBe(409);
+    await db
+      .update(derpDeployments)
+      .set({ checked, result: { ...result, stun: { ...valid, status: "warning" } } });
+    expect(statusOf(await publish())).toBe(409);
+    await db.update(derpDeployments).set({ checked, result });
+    expect(statusOf(await publish({}, auditor))).toBe(403);
+    expect(statusOf(await publish({ revision: "stale" }))).toBe(409);
+    expect(statusOf(await publish({ checked: "1234" }))).toBe(409);
+    expect(await publish({ hostname: "other.example.com", port: "443" })).toMatchObject({
+      ok: true,
+    });
+    const after = await load();
+    expect(after.observed).toContainEqual(
+      expect.objectContaining({ id: 900, code: "mt-900", servers: 1 }),
+    );
+    expect(statusOf(await publish({ revision: after.publishRevision }))).not.toBe(200);
+    const text = empty ? "" : (await net.api.policy.get()).policy;
+    if (file) {
+      if (!empty) expect(text).toBe(policy);
+      const path = net.server.configPath;
+      const config = parse(await readFile(path, "utf8"));
+      expect(config.derp.paths).toEqual(["/etc/headscale/headplane-derp-900.yaml"]);
+      const map = parse(
+        await readFile(path.replace(/config.yaml$/, "headplane-derp-900.yaml"), "utf8"),
+      );
+      expect(map.regions[900].nodes[0]).toMatchObject({
+        hostname: form.hostname,
+        derpport: 8443,
+        stunport: 3479,
+        canport80: false,
+      });
+    } else {
+      expect(text).toContain("// retained");
+      expect(after.regions).toContainEqual(
+        expect.objectContaining({
+          hostname: form.hostname,
+          port: 8443,
+          stunPort: 3479,
+          canPort80: false,
+        }),
+      );
+    }
+  },
+);
 
 test("file policies remain available for export but reject writes", async () => {
   await using net = await createTailnet({ policyFile: policy });
