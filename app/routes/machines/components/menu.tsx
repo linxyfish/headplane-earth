@@ -6,7 +6,6 @@ import Button from "~/components/button";
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "~/components/menu";
 import type { NodeAccess } from "~/server/web/auth";
 import type { User } from "~/types";
-import cn from "~/utils/cn";
 import { useTranslation } from "~/utils/i18n";
 import { isNoExpiry, type PopulatedNode } from "~/utils/node-info";
 
@@ -46,7 +45,7 @@ export default function MachineMenu({
   const { t } = useTranslation();
   const [modal, setModal] = useState<Modal>(null);
   const isFull = access === "full";
-  const sshUrl = useHref(`/ssh/${node.givenName}`);
+  const sshUrl = useHref(`/ssh/${encodeURIComponent(node.givenName)}`);
   const supportsTailscaleSSH = node.hostInfo?.sshHostKeys && node.hostInfo?.sshHostKeys.length > 0;
 
   return (
@@ -119,36 +118,17 @@ export default function MachineMenu({
         />
       )}
 
-      {supportsTailscaleSSH ? (
-        isFullButton ? (
-          <Button
-            onClick={() => {
-              // We need to use JS to open the SSH URL
-              // in a new WINDOW since href can only
-              // do a new TAB.
-              window.open(sshUrl, "_blank", "noopener,noreferrer,width=800,height=600");
-            }}
-            variant="primary"
-          >
-            <SquareTerminal className="size-3.5" />
-            SSH
-          </Button>
-        ) : (
-          <Button
-            className={cn(
-              "opacity-0 pointer-events-none group-hover:opacity-100",
-              "group-hover:pointer-events-auto",
-            )}
-            size="sm"
-
-            onClick={() => {
-              window.open(sshUrl, "_blank", "noopener,noreferrer,width=800,height=600");
-            }}
-          >
-            SSH
-          </Button>
-        )
-      ) : undefined}
+      <Button
+        nativeButton={false}
+        render={<a href={sshUrl} target="_blank" rel="noopener noreferrer" />}
+        size={isFullButton ? "md" : "sm"}
+        variant={isFullButton && supportsTailscaleSSH ? "primary" : "secondary"}
+        aria-label={t(`SSH terminal for ${node.givenName}`, `打开 ${node.givenName} 的 SSH 终端`)}
+        title={t("Open SSH terminal in a new tab", "在新标签页打开 SSH 终端")}
+      >
+        <SquareTerminal className="size-3.5" aria-hidden />
+        {t("SSH terminal", "SSH 终端")}
+      </Button>
       <Menu disabled={access === "none"}>
         <MenuTrigger
           className={

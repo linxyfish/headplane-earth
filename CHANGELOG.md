@@ -7,6 +7,8 @@
 
 ## Changes
 
+- Open the SSH terminal directly from any machine row or its details. The login page explains how to enable Tailscale SSH when it has not been detected. The terminal shows the current user and host, with disconnect and reconnect controls.
+
 - Use Browser SSH with password sign-in by setting `server.password_ssh_user_id` to a dedicated Headscale user ID. Machine administrators can preview and apply Peer Relay settings over SSH. Native builds need the matching updated Browser SSH module.
 
 - After creating an auth key, download Tailscale or copy a Linux install command before registering a device. Ubuntu 24.04 users can choose the USTC mirror if the official installer is unreachable.

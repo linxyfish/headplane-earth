@@ -20,6 +20,7 @@ function createSSHTransport(
   ipAddress: string,
   username: string,
   onConnected: () => void,
+  onDisconnected: () => void,
   onOutput: (output: string) => void,
 ): PtyTransport {
   let session: IPNSSHSession | null = null;
@@ -50,6 +51,7 @@ function createSSHTransport(
         },
         onDone: () => {
           options.callbacks.onDisconnect?.();
+          onDisconnected();
           session = null;
           writeInput = null;
         },
@@ -83,17 +85,32 @@ interface GhosttyProps {
   ipAddress: string;
   username: string;
   onConnected: () => void;
+  onDisconnected: () => void;
   onOutput: (output: string) => void;
 }
 
-export default function Ghostty({ ipn, ipAddress, username, onConnected, onOutput }: GhosttyProps) {
+export default function Ghostty({
+  ipn,
+  ipAddress,
+  username,
+  onConnected,
+  onDisconnected,
+  onOutput,
+}: GhosttyProps) {
   const divRef = useRef<HTMLDivElement>(null);
   const fontBase = useHref("/fonts");
 
   useEffect(() => {
     if (!divRef.current) return;
 
-    const transport = createSSHTransport(ipn, ipAddress, username, onConnected, onOutput);
+    const transport = createSSHTransport(
+      ipn,
+      ipAddress,
+      username,
+      onConnected,
+      onDisconnected,
+      onOutput,
+    );
     const restty = new Restty({
       root: divRef.current,
       surface: {
@@ -148,7 +165,7 @@ export default function Ghostty({ ipn, ipAddress, username, onConnected, onOutpu
     return () => {
       restty.destroy();
     };
-  }, [ipn, ipAddress, username, onConnected, onOutput, fontBase]);
+  }, [ipn, ipAddress, username, onConnected, onDisconnected, onOutput, fontBase]);
 
   return <div className="min-h-0 min-w-0 flex-1 overflow-hidden bg-black" ref={divRef} />;
 }

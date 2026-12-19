@@ -77,7 +77,10 @@ export async function loader({ request, params, context, url }: Route.LoaderArgs
   }
 
   if (!username) {
+    // Agent data can lag behind a newly enabled SSH service. Keep the prompt usable.
+    const stats = await agents.value.lookup([node.nodeKey]).catch(() => undefined);
     return {
+      sshReported: Boolean(stats?.[node.nodeKey]?.sshHostKeys?.length),
       hostname,
       username: undefined,
       configureRelay,
@@ -174,7 +177,11 @@ export default function Page({ loaderData }: Route.ComponentProps) {
     return (
       <>
         <BrowserSSHCompatibilityBanner warning={compatibilityWarning} />
-        <UserPrompt hostname={hostname} configureRelay={configureRelay} />
+        <UserPrompt
+          hostname={hostname}
+          configureRelay={configureRelay}
+          sshReported={loaderData.sshReported ?? false}
+        />
       </>
     );
   }
@@ -242,7 +249,8 @@ function SSHConsole({
 }) {
   const { t } = useTranslation();
   const [ipn, setIpn] = useState<IPN | null>(null);
-  const [isTerminalShown, setIsTerminalShown] = useState(false);
+  const [connection, setConnection] = useState<"connecting" | "connected" | "closed">("connecting");
+  const [hasOutput, setHasOutput] = useState(false);
   const [failed, setFailed] = useState(false);
   const [isWasmMissing, setIsWasmMissing] = useState(false);
   const [authUrl, setAuthUrl] = useState<string>();
@@ -250,12 +258,19 @@ function SSHConsole({
   const wasmHelperUrl = useHref("/wasm_exec.js");
 
   // Stable, so the terminal isn't torn down and reconnected on re-render.
-  const showTerminal = useCallback(() => setIsTerminalShown(true), []);
+  const showTerminal = useCallback(() => {
+    setConnection("connected");
+    setAuthUrl(undefined);
+  }, []);
+  const onDisconnected = useCallback(() => {
+    setConnection("closed");
+    setAuthUrl(undefined);
+  }, []);
   const onOutput = useCallback((output: string) => {
     // Errors and check rules' sign-in banners arrive before the session.
-    setIsTerminalShown(true);
+    setHasOutput(true);
     const url = output.match(/To authenticate, visit: (\S+)/)?.[1];
-    if (url) setAuthUrl(url);
+    if (url?.startsWith("https://") || url?.startsWith("http://")) setAuthUrl(url);
   }, []);
 
   useEffect(() => {
@@ -320,7 +335,27 @@ function SSHConsole({
 
   return (
     <div className="fixed inset-0 flex flex-col bg-black">
-      {authUrl && (
+      {!configureRelay && (
+        <header className="bg-surface text-fg flex flex-wrap items-center gap-3 px-4 py-2 text-sm">
+          <span className="min-w-0 flex-1 truncate font-mono" dir="ltr">
+            {username}@{hostname}
+          </span>
+          <span className="text-muted" role="status">
+            {connection === "closed"
+              ? t("Disconnected", "已断开")
+              : connection === "connected"
+                ? t("Connected", "已连接")
+                : t("Connecting…", "连接中…")}
+          </span>
+          {connection === "closed" && (
+            <Button onClick={() => window.location.reload()}>{t("Reconnect", "重新连接")}</Button>
+          )}
+          <Button onClick={() => window.location.replace(window.location.pathname)}>
+            {connection === "closed" ? t("Change user", "切换用户") : t("Disconnect", "断开连接")}
+          </Button>
+        </header>
+      )}
+      {authUrl && connection === "connecting" && (
         <Callout className="m-4" title={t("Sign in to continue", "登录以继续")} variant="warning">
           {hostname}{" "}
           {t(
@@ -332,8 +367,8 @@ function SSHConsole({
           </Link>
         </Callout>
       )}
-      {!isTerminalShown && (
-        <div className="absolute inset-0 z-50 flex items-center justify-center">
+      {!hasOutput && connection === "connecting" && (
+        <div className="pointer-events-none absolute inset-0 z-50 flex items-center justify-center">
           <div className="flex flex-col items-center gap-3">
             <Loader2 className="text-faint size-8 animate-spin" />
             <p className="text-muted text-sm">{status}</p>
@@ -347,6 +382,7 @@ function SSHConsole({
           username={username}
           ipAddress={node.ipAddress}
           onConnected={showTerminal}
+          onDisconnected={onDisconnected}
           onOutput={onOutput}
         />
       )}

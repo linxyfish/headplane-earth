@@ -76,8 +76,16 @@ Rebuild the Browser SSH module alongside the web app on native installations.
 
 ## Opening a session
 
-Choose **SSH** on a machine that has Tailscale SSH turned on. The session opens
-in a new window, which asks for the Linux user to log in as.
+1. In **Machines**, choose **SSH terminal** beside the server, or open its
+   details and choose **SSH terminal** next to **Manage**.
+2. In the new tab, enter an existing Linux username allowed by the SSH policy,
+   then choose **Connect to terminal**. If the Agent has not reported SSH yet,
+   the form shows how to enable it on the server. An offline machine must
+   reconnect first.
+3. Check the user and hostname in the terminal header. Run commands once it
+   shows **Connected**. The account's Linux permissions apply.
+4. Choose **Disconnect** to return to the username prompt. After a remote exit,
+   choose **Reconnect** for the same account or **Change user** to switch.
 
 <Figure
   alt="The username prompt for a browser SSH session"

@@ -11,9 +11,10 @@ import { SSH_DOCS_URL } from "./errors";
 interface UserPromptProps {
   hostname: string;
   configureRelay: boolean;
+  sshReported: boolean;
 }
 
-export default function UserPrompt({ hostname, configureRelay }: UserPromptProps) {
+export default function UserPrompt({ hostname, configureRelay, sshReported }: UserPromptProps) {
   const { t } = useTranslation();
   return (
     <Shell
@@ -24,12 +25,26 @@ export default function UserPrompt({ hostname, configureRelay }: UserPromptProps
               "请输入有权运行 tailscale set 的 Linux 账号。连接后可预览并确认下发。",
             )
           : t(
-              "Pick the user to sign in as. Your policy's SSH rules decide which ones are allowed.",
-              "选择登录用户名，允许使用的账号由 SSH 策略决定。",
+              "Enter a Linux username allowed by the SSH policy. The dashboard password stays in Headplane.",
+              "输入目标服务器上 SSH 策略允许的 Linux 用户名，无需填写网页密码。",
             )
       }
       title={t(`Connect to ${hostname}`, `连接到 ${hostname}`)}
     >
+      {!sshReported && (
+        <div className="bg-subtle mb-5 rounded-lg p-4 text-sm leading-relaxed">
+          <p className="font-medium">
+            {t("Tailscale SSH has not been detected", "尚未检测到 Tailscale SSH")}
+          </p>
+          <p className="text-muted mt-1">
+            {t(
+              "If needed, enable it on the Linux server from its local console. If already enabled, try connecting while the Agent refreshes.",
+              "如未启用，请在目标 Linux 服务器的本地控制台执行下方命令。已启用时可直接尝试连接，Agent 上报可能有延迟。",
+            )}
+          </p>
+          <code className="mt-2 block font-mono select-all">sudo tailscale set --ssh</code>
+        </div>
+      )}
       <Form
         className="flex flex-col gap-3"
         method="GET"
@@ -51,13 +66,18 @@ export default function UserPrompt({ hostname, configureRelay }: UserPromptProps
       >
         <Input
           autoComplete="off"
-          label={t("Username", "用户名")}
+          label={t("Linux username", "服务器用户名")}
+          placeholder="ubuntu"
+          autoCapitalize="none"
+          autoCorrect="off"
           name="user"
           required
           spellCheck={false}
         />
         <Button className="w-full" type="submit" variant="primary">
-          {configureRelay ? t("Configure Peer Relay", "配置 Peer Relay") : t("Connect", "连接")}
+          {configureRelay
+            ? t("Configure Peer Relay", "配置 Peer Relay")
+            : t("Connect to terminal", "连接终端")}
         </Button>
       </Form>
       <p className="text-muted mt-6 text-sm">
