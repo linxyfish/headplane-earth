@@ -1,0 +1,1 @@
+ALTER TABLE `derp_deployments` ADD `protocol` text DEFAULT 'https' NOT NULL;

@@ -113,6 +113,17 @@ it("decodes XOR IPv4 and IPv6, preferring them to a plain MAPPED-ADDRESS", () =>
   expect(stunMapping(response(xor6.replace("0113a9fa", "0712e342")), tx)).toBe("public");
 });
 
+it("checks the embedded IPv4 address in IPv4-mapped IPv6 STUN replies", () => {
+  // XOR-MAPPED-ADDRESS with ::ffff:8.8.8.8 and ::ffff:172.31.255.5.
+  const prefix = "00200014000233362112a442b7e7a701bc342979";
+  expect(stunMapping(response(prefix + "f28fd7a6"), tx)).toBe("public");
+  expect(stunMapping(response(prefix + "569820ab"), tx)).toBe("private");
+  const plain = "000100140002123400000000000000000000ffff";
+  expect(stunMapping(response(plain + "08080808"), tx)).toBe("public");
+  expect(stunMapping(response(plain + "7f000001"), tx)).toBe("private");
+  expect(stunMapping(response(plain + "c0000201"), tx)).toBe("private");
+});
+
 it("rejects bad transaction IDs, headers, zero ports, malformed attributes and oversized replies", () => {
   const valid = response("0020000800013336291aac4a");
   for (const offset of [0, 2, 4, 8, 23, 25]) {

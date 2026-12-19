@@ -240,14 +240,14 @@ async function save(
         !checkedRelay(row, Date.now())
       )
         throw new ActionError("Run all four public checks again before publishing.", 409);
-      const { region, hostname, port, stunPort } = row;
+      const { region, hostname, port, stunPort, protocol } = row;
       const create = {
         intent: "create" as const,
         region: String(region),
         hostname,
         port,
         stunPort,
-        canPort80: port === 443,
+        canPort80: protocol === "https" && port === 443,
         revision,
       };
       if (change.mode === "file") {
@@ -262,6 +262,7 @@ async function save(
           port: String(port),
           stunPort: String(stunPort),
           wan: "",
+          protocol,
         });
         await context.get(headscaleConfigContext).addRegionFile({
           region,
@@ -313,6 +314,7 @@ async function record(
   input: Endpoint,
   intent: "track" | "check" | "forget",
   token?: string,
+  protocol?: "http" | "https",
 ) {
   const { hostname, region, port, stunPort } = input;
   const id = [region, hostname, port, stunPort].join(":");
@@ -336,15 +338,22 @@ async function record(
     : {};
   try {
     db.transaction((tx) => {
-      const rows = tx.select({ id: table.id }).from(table).all();
-      if (rows.length >= 100 && !rows.some((row) => row.id === id))
+      const rows = tx.select({ id: table.id, protocol: table.protocol }).from(table).all();
+      const current = rows.find((row) => row.id === id);
+      if (rows.length >= 100 && !current)
         throw new ActionError("Remove an old deployment before adding another.");
+      const changed = protocol && current && current.protocol !== protocol;
+      const reset = changed
+        ? { checked: null, result: null, tokenHash: null, expires: null, stage: 0, failed: false }
+        : {};
       tx.insert(table)
-        .values({ id, hostname, region, port, stunPort, updated: now, ...install })
+        .values({ id, hostname, region, port, stunPort, protocol, updated: now, ...install })
         .onConflictDoUpdate({
           target: table.id,
           set: {
             updated: now,
+            ...(protocol ? { protocol } : {}),
+            ...reset,
             ...install,
             ...(intent === "check" ? { checked: null, result: null } : {}),
           },
@@ -396,8 +405,12 @@ export const action = createAction({
         save(context, api, { ...input, intent: "publishChecked" }),
     },
     track: {
-      fields: { ...endpoint, token: v.optional(v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/))) },
-      handler: (input, { context }) => record(context, input, "track", input.token),
+      fields: {
+        ...endpoint,
+        protocol: v.optional(v.picklist(["http", "https"])),
+        token: v.optional(v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/))),
+      },
+      handler: (input, { context }) => record(context, input, "track", input.token, input.protocol),
     },
     check: { fields: endpoint, handler: (input, { context }) => record(context, input, "check") },
     forget: { fields: endpoint, handler: (input, { context }) => record(context, input, "forget") },

@@ -10,6 +10,9 @@ export const derpDeployments = sqliteTable("derp_deployments", {
   hostname: text("hostname").notNull(),
   port: integer("port").notNull(),
   stunPort: integer("stun_port").notNull(),
+  protocol: text("protocol", { enum: ["https", "http"] })
+    .notNull()
+    .default("https"),
   tokenHash: text("token_hash").unique(),
   expires: integer("expires"),
   stage: integer("stage").notNull().default(0),

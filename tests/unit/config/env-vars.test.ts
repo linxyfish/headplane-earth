@@ -31,6 +31,22 @@ describe("Configuration environment variable handling", () => {
     expect((await loadConfig(configPath, path)).server.password).toBe("explicit password");
   });
 
+  test("password SSH honors explicit identity overrides and rejects invalid IDs", async () => {
+    const configPath = await tempFile(
+      "config.yaml",
+      "server:\n  cookie_secret: thirtytwo-character-cookiesecret\nheadscale:\n  url: http://localhost:8080\n  api_key: generated\n",
+    );
+    const env = await tempFile(".env", "PASSWORD=test\nHEADPLANE_SERVER__PASSWORD_SSH_USER_ID=42");
+    delete process.env.HEADPLANE_SERVER__PASSWORD_SSH_USER_ID;
+    expect((await loadConfig(configPath, env)).server.password_ssh_user_id).toBe(42);
+    process.env.HEADPLANE_SERVER__PASSWORD_SSH_USER_ID = "51";
+    expect((await loadConfig(configPath, env)).server.password_ssh_user_id).toBe(51);
+    for (const id of ["-1", "0", "1.5", "9007199254740992", "alice"]) {
+      process.env.HEADPLANE_SERVER__PASSWORD_SSH_USER_ID = id;
+      await expect(loadConfig(configPath, env)).rejects.toThrow(/password_ssh_user_id/);
+    }
+  });
+
   test("an empty local password fails closed and a generated server key takes priority", async () => {
     const configPath = await tempFile(
       "config.yaml",

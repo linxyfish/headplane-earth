@@ -30,8 +30,15 @@ async function localCredentials(path: string): Promise<PartialHeadplaneConfig> {
   const vars = parseEnv(text);
   const password = vars.HEADPLANE_SERVER__PASSWORD ?? vars.HEADPLANE_PASSWORD ?? vars.PASSWORD;
   const apiKey = vars.HEADPLANE_HEADSCALE__API_KEY;
+  const sshUser = vars.HEADPLANE_SERVER__PASSWORD_SSH_USER_ID;
+  const server = {
+    ...(password !== undefined && { password }),
+    ...(sshUser !== undefined && {
+      password_ssh_user_id: /^\d+$/.test(sshUser) ? Number(sshUser) : 0,
+    }),
+  };
   return {
-    ...(password !== undefined && { server: { password } }),
+    ...(Object.keys(server).length > 0 && { server }),
     ...(apiKey !== undefined && { headscale: { api_key: apiKey } }),
   };
 }

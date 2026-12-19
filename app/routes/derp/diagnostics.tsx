@@ -538,6 +538,7 @@ export default function Diagnostics({
                 </h3>
                 <p className="text-muted mt-1 text-sm">
                   TCP {row.port} · UDP {row.stunPort}{" "}
+                  {row.protocol === "http" && <> · {t("HTTP via proxy", "HTTP 回源")}</>}
                   {row.checked && (
                     <time suppressHydrationWarning>
                       {" "}

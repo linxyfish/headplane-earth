@@ -210,6 +210,7 @@ func newIPN(jsConfig js.Value) map[string]any {
 			jsIPN.logout()
 			return nil
 		}),
+		"supportsSSHExec": true,
 		"ssh": js.FuncOf(func(this js.Value, args []js.Value) any {
 			if len(args) != 3 {
 				log.Printf("Usage: ssh(hostname, userName, termConfig)")
@@ -457,15 +458,21 @@ func (s *jsSSHSession) Run() {
 	}
 
 	reportProgress("Starting SSH client…")
-	sshConn, _, _, err := ssh.NewClientConn(c, s.host, config)
+	sshConn, chans, reqs, err := ssh.NewClientConn(c, s.host, config)
 	if err != nil {
 		writeError("SSH Connection", err)
 		return
 	}
 	defer sshConn.Close()
-	c.SetDeadline(time.Time{})
+	command := s.termConfig.Get("command")
+	if command.Type() == js.TypeString {
+		// Bound the channel open and exec as well as the handshake.
+		c.SetDeadline(time.Now().Add(time.Duration(timeoutSeconds * float64(time.Second))))
+	} else {
+		c.SetDeadline(time.Time{})
+	}
 
-	sshClient := ssh.NewClient(sshConn, nil, nil)
+	sshClient := ssh.NewClient(sshConn, chans, reqs)
 	defer sshClient.Close()
 
 	session, err := sshClient.NewSession()
@@ -476,14 +483,32 @@ func (s *jsSSHSession) Run() {
 	s.session = session
 	defer session.Close()
 
+	session.Stdout = &termWriter{f: writeFn}
+	session.Stderr = &termWriter{f: writeFn}
+	if command.Type() == js.TypeString {
+		// An exec channel has no PTY, input echo or interactive shell state.
+		if err := session.Start(command.String()); err != nil {
+			writeError("SSH exec", err)
+			return
+		}
+		onConnected.Invoke()
+		if err := session.Wait(); err != nil {
+			if exit, ok := err.(*ssh.ExitError); ok {
+				s.termConfig.Call("onExit", exit.ExitStatus())
+			} else {
+				writeError("SSH exec", err)
+			}
+			return
+		}
+		s.termConfig.Call("onExit", 0)
+		return
+	}
+
 	stdin, err := session.StdinPipe()
 	if err != nil {
 		writeError("SSH Stdin", err)
 		return
 	}
-
-	session.Stdout = &termWriter{f: writeFn}
-	session.Stderr = &termWriter{f: writeFn}
 
 	setReadFn.Invoke(js.FuncOf(func(this js.Value, args []js.Value) any {
 		input := args[0].String()

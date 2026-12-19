@@ -115,6 +115,16 @@ Open `https://headscale.example.com/admin` and paste the key.
 
 ## 6. Add a machine
 
+[Download and install Tailscale](https://tailscale.com/download) on the device
+if it is not already installed. On Linux, the **Auth key created** dialog also
+offers two installation methods. Choose one before registering the device.
+
+- **Official script** runs the Tailscale installer.
+- **USTC · Ubuntu 24.04** replaces the Tailscale APT source with the USTC
+  mirror on Ubuntu 24.04 (noble) only. The signing key still comes from
+  `pkgs.tailscale.com`. If the download times out, restore access to that
+  host and retry the installation before running the registration command.
+
 Create a user on the **Users** page for whoever owns the device, then choose
 **Add machine** on the **Machines** page:
 

@@ -45,6 +45,7 @@ function RelayDialog({
     (id) => !used.has(id) && !tracked.has(id),
   );
   const initial = {
+    protocol: draft?.protocol,
     hostname: existing?.hostname ?? draft?.hostname ?? "",
     region: String(existing?.id ?? draft?.region ?? free ?? ""),
     port: String(existing?.port ?? draft?.port ?? 8443),
@@ -90,9 +91,10 @@ function RelayDialog({
       ? t("Update DERP Map", "更新 DERP Map")
       : t("Publish to DERP Map", "发布到 DERP Map");
     const canPort80 =
-      existing && existing.port === Number(fields.port)
+      fields.protocol !== "http" &&
+      (existing && existing.port === Number(fields.port)
         ? existing.canPort80 === true
-        : fields.port === "443";
+        : fields.port === "443");
     return (
       <div className="border-line mt-1 flex flex-col gap-2 border-t pt-4">
         <p className="text-muted">

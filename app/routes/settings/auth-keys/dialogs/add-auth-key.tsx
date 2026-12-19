@@ -6,15 +6,67 @@ import Button from "~/components/button";
 import Callout from "~/components/callout";
 import CodeBlock from "~/components/code-block";
 import { DialogDescription, DialogTitle } from "~/components/dialog";
+import Link from "~/components/link";
 import NumberInput from "~/components/number-input";
 import Select from "~/components/select";
 import { SwitchField } from "~/components/switch";
+import { Tabs, TabsList, TabsPanel, TabsTab } from "~/components/tabs";
 import type { User } from "~/types";
 import { useTranslation } from "~/utils/i18n";
 import { getUserDisplayName, sortUsersByDisplayName } from "~/utils/user";
 
 import { AuthKeySwitches, AuthKeyTags } from "./auth-key-fields";
 import MikroTikSetup from "./mikrotik-setup";
+
+const nobleMirrorInstall = `(
+  set -e
+  . /etc/os-release
+  if [ "$ID:$VERSION_CODENAME" != ubuntu:noble ]; then
+    echo 'Ubuntu 24.04 (noble) only' >&2
+    exit 1
+  fi
+  key=$(mktemp)
+  trap 'rm -f "$key"' EXIT
+  curl -fsSL --max-time 60 https://pkgs.tailscale.com/stable/ubuntu/noble.noarmor.gpg -o "$key"
+  test -s "$key"
+  sudo install -m 644 "$key" /usr/share/keyrings/tailscale-archive-keyring.gpg
+  echo "deb [signed-by=/usr/share/keyrings/tailscale-archive-keyring.gpg] https://mirrors.ustc.edu.cn/tailscale/ubuntu noble main" | sudo tee /etc/apt/sources.list.d/tailscale.list
+  sudo apt update
+  sudo apt install tailscale
+)`;
+
+function TailscaleInstall() {
+  const { t } = useTranslation();
+  return (
+    <div className="flex flex-col gap-2">
+      <p className="text-muted">
+        {t("If Tailscale isn't installed yet, ", "若设备尚未安装 Tailscale，请先")}
+        <Link className="min-h-7" external styled to="https://tailscale.com/download">
+          {t("download and install it", "下载并安装")}
+        </Link>
+        {t(". On Linux, choose one method below.", "。Linux 可任选下方一种方式安装。")}
+      </p>
+      <Tabs defaultValue="official" label={t("Linux installation", "Linux 安装方式")}>
+        <TabsList className="text-sm">
+          <TabsTab value="official">{t("Official script", "官方脚本")}</TabsTab>
+          <TabsTab value="ustc">{t("USTC · Ubuntu 24.04", "国内镜像 · Ubuntu 24.04")}</TabsTab>
+        </TabsList>
+        <TabsPanel value="official">
+          <CodeBlock>curl -fsSL https://tailscale.com/install.sh | sh</CodeBlock>
+        </TabsPanel>
+        <TabsPanel value="ustc">
+          <p className="text-muted p-3 text-sm">
+            {t(
+              "For Ubuntu 24.04 (noble) only. This replaces the Tailscale APT source with the USTC mirror. If the signing key download times out, restore access to pkgs.tailscale.com and retry.",
+              "仅适用于 Ubuntu 24.04（noble）。此命令将 Tailscale 软件源切换为中科大镜像。若官方签名密钥下载超时，请先恢复对 pkgs.tailscale.com 的访问再重试。",
+            )}
+          </p>
+          <CodeBlock className="whitespace-pre-wrap">{nobleMirrorInstall}</CodeBlock>
+        </TabsPanel>
+      </Tabs>
+    </div>
+  );
+}
 
 interface AddAuthKeyProps {
   users: User[];
@@ -79,7 +131,10 @@ export default function AddAuthKey({
             )}
           </DialogDescription>
           <CodeBlock>{key}</CodeBlock>
-          <p className="text-muted">{t("Register a device with it:", "使用以下命令注册设备")}</p>
+          <TailscaleInstall />
+          <p className="text-muted">
+            {t("Run this command on the device to register it:", "在设备上运行以下命令完成注册。")}
+          </p>
           <CodeBlock>{`tailscale up --login-server=${url} --authkey ${key}`}</CodeBlock>
           <MikroTikSetup authKey={key} url={url} />
         </>

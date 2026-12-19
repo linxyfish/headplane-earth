@@ -7,6 +7,11 @@
 
 ## Changes
 
+- Use Browser SSH with password sign-in by setting `server.password_ssh_user_id` to a dedicated Headscale user ID. Machine administrators can preview and apply Peer Relay settings over SSH. Native builds need the matching updated Browser SSH module.
+
+- After creating an auth key, download Tailscale or copy a Linux install command before registering a device. Ubuntu 24.04 users can choose the USTC mirror if the official installer is unreachable.
+- Choose direct HTTPS or an HTTP origin behind a TLS reverse proxy when exporting MikroTik DERP installers. HTTP forwarding is limited to one proxy IPv4 address. Public checks and published regions use the client-facing HTTPS port.
+
 - Add a checked relay directly from DERP. The confirmation shows the saved endpoint and whether Headscale will restart. File-mode publication preserves existing maps and attempts rollback if the new region cannot be confirmed.
 - Track unpublished DERP relays, run public DNS, TLS, DERP and STUN checks and inspect regional device reports. Relay-only MikroTik installers can optionally report their installation stage over HTTPS.
 - Open DERP to manage compatible single-node policy regions and export a MikroTik installer without creating a device key. Use a custom public TLS port with a manual certificate to keep existing web services on ports 80 and 443. Machines now has a separate MikroTik node shortcut.
@@ -24,6 +29,8 @@
 - The optional `update-headplane.sh` script checks for a new image on the configured Compose tag and updates Headplane without restarting Headscale.
 
 ## Fixes
+
+- DERP checks now recognize public IPv4 addresses returned in IPv4-mapped IPv6 form by dual-stack STUN servers. Private addresses still trigger a warning.
 
 - If the Agent keeps responding after losing its control connection, Headplane now restarts it with its saved identity after confirming 90 seconds offline in Headscale.
 

@@ -259,6 +259,70 @@ describe("MikroTik deployments", () => {
       });
     },
   );
+  const proxy = { ...relay, protocol: "http" as const, proxyIp: "10.0.4.8", proxyPort: "8443" };
+  test.each(["derp", "hybrid"] as const)(
+    "%s restricts HTTP to the proxy and keeps public TLS separate",
+    (mode) => {
+      const script = buildDeployment({ ...options, mode, relay: proxy });
+      expect(script).toContain("-a=:8080 -http-port=-1 -stun-port=3478");
+      expect(script).toContain(
+        "-verify-client-url=https://[fd00::1]:8443/headscale/verify -verify-client-url-fail-open=false",
+      );
+      expect(script).not.toMatch(/-certmode|certdir|hpCert|DERP tcp (80|443) conflicts/);
+      expect(script).toContain("DERP tcp 8443 conflicts");
+      const rules = script
+        .split("\r\n")
+        .filter((s) => s.includes("nat/add chain=dstnat") && s.includes('comment="hp-derper"'));
+      expect(rules).toHaveLength(2);
+      expect(rules[0]).toContain(
+        'in-interface="ether2" dst-address-type=local src-address=10.0.4.8/32 protocol=tcp dst-port=8443 action=dst-nat to-addresses=172.31.255.6 to-ports=8080',
+      );
+      expect(rules[1]).not.toContain("src-address=");
+      expect(rules[1]).toContain("protocol=udp dst-port=3478");
+      expect(load(buildRelayMap(proxy))).toMatchObject({
+        regions: { 901: { nodes: [{ derpport: 443, canport80: false }] } },
+      });
+    },
+  );
+  test("HTTP supports independent public, proxy and STUN ports with a local image", () => {
+    const custom = { ...proxy, offline: true, port: "9443", proxyPort: "8888", stunPort: "3479" };
+    const script = buildDeployment({ ...options, mode: "derp", relay: custom });
+    expect(script).toContain("file=$hpRelayFile");
+    expect(script).toContain("dst-port=8888 action=dst-nat");
+    expect(script).toContain("dst-port=3479 action=dst-nat");
+    expect(script).not.toContain("dst-port=9443");
+    expect(load(buildRelayMap(custom))).toMatchObject({
+      regions: { 901: { nodes: [{ derpport: 9443, stunport: 3479, canport80: false }] } },
+    });
+  });
+  test.each([
+    { proxyIp: "" },
+    { proxyIp: "0.0.0.0/0" },
+    { proxyIp: "10.0.4.8;:put 1" },
+    { proxyIp: "127.0.0.1" },
+    { proxyPort: "0" },
+    { proxyPort: "65536" },
+    { proxyPort: '80"' },
+    { proxyPort: "443" },
+  ])("rejects unsafe HTTP forwarding %j", (bad) => {
+    expect(() =>
+      buildDeployment({ ...options, mode: "derp", relay: { ...proxy, ...bad } }),
+    ).toThrow();
+  });
+  test("a LAN proxy can use its own interface while STUN stays on the WAN", () => {
+    const script = buildDeployment({
+      ...options,
+      mode: "derp",
+      relay: { ...proxy, proxyInterface: "bridge" },
+    });
+    expect(script).toContain(
+      'in-interface="bridge" dst-address-type=local src-address=10.0.4.8/32',
+    );
+    expect(script).toContain('in-interface="ether2" dst-address-type=local protocol=udp');
+    expect(() =>
+      buildDeployment({ ...options, mode: "derp", relay: { ...proxy, proxyInterface: 'bad"' } }),
+    ).toThrow();
+  });
   test("blocks a shared WireGuard and STUN listener on hybrid routers", () => {
     expect(() =>
       buildDeployment({ ...options, mode: "hybrid", relay: { ...relay, stunPort: "41641" } }),

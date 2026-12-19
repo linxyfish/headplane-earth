@@ -33,8 +33,8 @@ For a new node, prepare a single-use, non-ephemeral auth key. The standalone ins
 
 ## Prepare a relay
 
-1. Point a dedicated DNS name such as `derp.example.org` to the public IPv4 address for the selected WAN. Avoid a CDN or TLS-terminating proxy. Remove any AAAA record that cannot reach the relay. Choose a region ID and code unused in the current map. The generated code is `mt-<id>`.
-2. Choose the external TCP and UDP ports. **DERP → Add DERP relay** starts with TCP 8443 and UDP 3478. The original installer defaults to TCP 443. With TCP 443, reserve both TCP 80 and 443 for Let's Encrypt and HTTPS. With another TLS port, supply a certificate as described below. The script adds IPv4 destination NAT only for local addresses on the chosen WAN. Allow the forwarded traffic to the container and configure any upstream NAT. Resolve conflicts such as WebFig before import while keeping an independent management connection. The installer does not disable management services.
+1. Point a dedicated DNS name such as `derp.example.org` to the public HTTPS endpoint. For a reverse proxy, ensure UDP STUN for that name also reaches the selected WAN. Remove any AAAA record that cannot reach the relay. Choose a region ID and code unused in the current map. The generated code is `mt-<id>`.
+2. Select **HTTPS direct** or **HTTP via proxy**. Choose the public TCP and UDP ports. **DERP → Add DERP relay** starts with TCP 8443 and UDP 3478. The original installer defaults to TCP 443. For direct HTTPS with TCP 443, reserve both TCP 80 and 443 for Let's Encrypt and HTTPS. For direct HTTPS on another TLS port, supply a certificate as described below. The script adds IPv4 destination NAT only for local addresses on the chosen WAN. Allow the forwarded traffic to the container and configure any upstream NAT. Resolve conflicts such as WebFig before import while keeping an independent management connection. The installer does not disable management services.
 3. By default, pull `docker.aab.icu/derper:v1.102.5` over HTTPS. In RouterOS **Container → Config**, set **Registry URL** to `https://docker.aab.icu` and enter a read-only username and password for the repository. Docker login on a workstation does not authenticate the router. Keep the credentials out of the script. The installer checks the registry, TLS certificate and platform-specific image ID. No relay archive is needed.
 4. For a **new combined installation**, start with the selected **client** registry. After enrollment, the script pauses if the global registry differs. In a second WinBox window switch the [global registry](https://manual.mikrotik.com/docs/cli-reference/container/config/) and its credentials together to the private DERP registry, then press Enter in the original terminal. Clear credentials when switching back to a public registry. The script leaves these settings under operator control. For an existing online node, use **DERP relay** alone to add a relay.
 
@@ -47,9 +47,17 @@ For offline relay installation, turn on **Use a local DERP archive**, then uploa
 | arm (ARMv7) | `derper-arm.tar` |
 | x86 (32-bit) | `derper-386.tar` |
 
-## Keep public ports 80 and 443 on another server
+## Use an HTTP origin behind a reverse proxy
 
-Choose a public TLS port such as 8443. RouterOS forwards it directly to TCP 443 on the container, leaving the existing public 80 and 443 rules untouched. The public STUN port maps to UDP 3478 on the container. The region advertises the external ports, with `canport80: false`. Do not put an HTTP reverse proxy in the DERP path.
+Select **HTTP via proxy** for a relay or a combined installation. Terminate public TLS at the proxy. Use a trusted private network for the HTTP hop. Set **Proxy source IPv4** to the single source address RouterOS sees, **Router origin TCP port** to an unused port such as 8443, and **Proxy ingress interface** to the interface facing the proxy (defaults to the WAN). The installer restricts the TCP mapping to this interface and source `/32`. Keep direct routes to the container subnet private and block untrusted access separately if routed. No TLS files are needed on the router.
+
+For example, configure OpenResty to forward to `http://10.0.4.2:8443` when `10.0.4.2` is the router's private address. Forward the original Host, Upgrade and Connection headers over HTTP/1.1. Disable buffering and allow long-lived connections. Test that an upgrade request to `/derp` returns 101. An ordinary probe at `/derp/probe` should return 200. The installer uses `-a=:8080 -http-port=-1` and forwards the origin port to container TCP 8080. Existing TCP 80 and 443 rules remain unchanged.
+
+Use the public HTTPS port (usually 443) in the map and checks. The proxy address and origin port stay local to the installer. Tracked exports save the protocol, so enter the private proxy details again when regenerating. Changing the tracked protocol clears old checks and progress. HTTP origins set `canport80: false`. Keep the public STUN mapping separate and preserve the source IP through NAT. The Headscale verification URL must still use HTTPS.
+
+## Direct HTTPS with a custom public port
+
+Choose a public TLS port such as 8443. RouterOS forwards it directly to TCP 443 on the container, leaving the existing public 80 and 443 rules untouched. The public STUN port maps to UDP 3478 on the container. The region advertises the external ports, with `canport80: false`.
 
 Before import, obtain a trusted certificate for the relay name, for example through DNS validation. On the selected writable disk, create `hp-derp-state/certs/` and upload the PEM full chain and matching unencrypted key as `derp.example.org.crt` and `derp.example.org.key`, replacing the hostname. Restrict access to the directory and backups. The installer checks the filenames before creating either container. Derper checks the certificate at startup. Renew externally, replace both files and restart the relay. Never paste TLS keys into the form. An existing `hp-derp-root` or `hp-derp-state/derper.key` stops installation.
 

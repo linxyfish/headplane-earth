@@ -7,8 +7,9 @@ description: Sign in with a shared administrator password configured through env
 
 Set a password via environment variables for a single shared administrator
 login. Anyone with the password has the same access as someone signing in with
-a Headscale API key. This login has no individual identity and cannot use
-[Browser SSH](/features/ssh). For individual accounts and roles, use
+a Headscale API key. For [Browser SSH](/features/ssh#password-sign-in), configure a dedicated
+Headscale user with `server.password_ssh_user_id`. All password sessions
+share this identity. For individual accounts and roles, use
 [single sign-on](/features/sso).
 
 ## Set up password sign-in
@@ -31,8 +32,9 @@ a Headscale API key. This login has no individual identity and cannot use
    For a separate Headscale server, configure `headscale.api_key` or add
    `HEADPLANE_HEADSCALE__API_KEY` to the file. Restrict access to the file,
    keep it out of source control and use quotes for spaces and `#`.
-   Headplane reads only these login settings and the two prefixed password
-   names below. Explicit process variables and YAML settings take priority
+   For Browser SSH add `HEADPLANE_SERVER__PASSWORD_SSH_USER_ID` with the ID
+   of a dedicated user. Headplane reads only these login settings and the two
+   prefixed password names below. Explicit process variables and YAML settings take priority
    over local file defaults. Set `HEADPLANE_ENV_FILE` to select another file.
    The bare `PASSWORD` name is recognized only inside that file.
 

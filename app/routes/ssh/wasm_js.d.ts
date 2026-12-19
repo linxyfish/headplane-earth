@@ -21,6 +21,7 @@ declare global {
   };
 
   interface IPN {
+    supportsSSHExec?: boolean;
     run(callbacks: IPNCallbacks): void;
     login(): void;
     logout(): void;
@@ -35,6 +36,8 @@ declare global {
         cols: number;
         /** Defaults to "xterm" */
         termType?: string;
+        command?: string;
+        onExit?: (code: number) => void;
         /** Defaults to 5 seconds */
         timeoutSeconds?: number;
         onConnectionProgress: (message: string) => void;

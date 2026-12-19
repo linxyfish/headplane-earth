@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, inject, test } from "vitest";
 
 import { loader } from "~/routes/ssh/page";
+import { relayPlan } from "~/routes/ssh/relay";
 
 import { startBrowser } from "../../harness/browser-ssh";
 import { createTailnet, type Tailnet } from "../../harness/tailnet";
@@ -31,8 +32,10 @@ for (const version of testedVersions()) {
 
     beforeAll(async () => {
       tailnet = await createTailnet({ version, policy: POLICY });
+      const alice = await tailnet.user("alice@");
       app = await tailnet.headplane({
         config: {
+          server: { password: "test-password", password_ssh_user_id: Number(alice.id) },
           headscale: { public_url: tailnet.server.controlUrl },
           integration: {
             agent: {
@@ -44,7 +47,6 @@ for (const version of testedVersions()) {
         },
       });
 
-      const alice = await tailnet.user("alice@");
       const signedIn = await app.signIn("owner");
       await app.ctx.auth.linkHeadscaleUser(signedIn.userId, alice.id);
       cookie = signedIn.cookie;
@@ -61,13 +63,14 @@ for (const version of testedVersions()) {
     });
 
     // What the page's loader hands the browser for a session.
-    async function sessionFor(machine: string, user: string) {
+    async function sessionFor(machine: string, user: string, as = cookie, search = "") {
       const result = await app.call(loader, `/ssh/${machine}`, {
-        as: cookie,
+        as,
         params: { id: machine },
-        search: `?user=${user}`,
+        search: `?user=${user}${search}`,
       });
 
+      expect(statusOf(result)).toBe(200);
       const { node } = result as { node: NonNullable<Awaited<ReturnType<typeof loader>>["node"]> };
       return {
         controlURL: node.controlURL,
@@ -78,6 +81,66 @@ for (const version of testedVersions()) {
         input: COMMAND,
       };
     }
+
+    test("a missing or deleted password identity and a viewer cannot get a configuration key", async () => {
+      const login = await app.ctx.auth.signInWithPassword(app.request("/login"), "test-password");
+      if (!login.ok) throw new Error(login.error);
+      await tailnet.node({ name: "guarded", user: "alice@", ssh: true });
+      const request = (as: string) =>
+        app.call(loader, "/ssh/guarded", {
+          as,
+          params: { id: "guarded" },
+          search: "?user=root&configure=relay",
+        });
+      const as = login.value.split(";")[0];
+      const before = await tailnet.api.preAuthKeys.listAll!();
+      const original = app.ctx.config.server.password_ssh_user_id;
+      try {
+        delete app.ctx.config.server.password_ssh_user_id;
+        expect(statusOf(await request(as))).toBe(403);
+        app.ctx.config.server.password_ssh_user_id = 999999;
+        expect(statusOf(await request(as))).toBe(404);
+      } finally {
+        app.ctx.config.server.password_ssh_user_id = original;
+      }
+      const viewer = await app.signIn("viewer");
+      expect(statusOf(await request(viewer.cookie))).toBe(403);
+      expect(await tailnet.api.preAuthKeys.listAll!()).toHaveLength(before.length);
+    });
+
+    test("password sessions join only as the configured Headscale user", async () => {
+      const login = await app.ctx.auth.signInWithPassword(app.request("/login"), "test-password");
+      if (!login.ok) throw new Error(login.error);
+      const as = login.value.split(";")[0];
+      await tailnet.node({ name: "admin-target", user: "alice@", ssh: true });
+      const session = await sessionFor("admin-target", "root", as, "&headscaleUserId=999");
+      expect((await browser.ssh(session)).output).toContain("hp-42");
+      const joined = (await tailnet.api.nodes.list()).find((n) => n.name === session.hostname);
+      expect(joined?.user?.name).toBe("alice@");
+    });
+
+    test("password SSH applies and removes Peer Relay settings and distinguishes a failed command", async () => {
+      const login = await app.ctx.auth.signInWithPassword(app.request("/login"), "test-password");
+      if (!login.ok) throw new Error(login.error);
+      const as = login.value.split(";")[0];
+      const target = await tailnet.node({ name: "relay", user: "alice@", ssh: true });
+      async function execute(command: string) {
+        const session = await sessionFor("relay", "root", as, "&configure=relay");
+        return browser.ssh({ ...session, command });
+      }
+      const plan = relayPlan(true, "40000", "192.0.2.1:41000");
+      const disable = relayPlan(false, "", "");
+      if (!plan.command || !disable.command) throw new Error("Invalid relay plan");
+      const applied = await execute(plan.command);
+      expect(applied.exitCode, JSON.stringify(applied)).toBe(0);
+      const prefs = async () => JSON.parse(await target.tailscale(["debug", "prefs"]));
+      expect((await prefs()).RelayServerPort).toBe(40000);
+      expect((await prefs()).RelayServerStaticEndpoints).toEqual(["192.0.2.1:41000"]);
+      expect((await execute(disable.command)).exitCode).toBe(0);
+      expect((await prefs()).RelayServerPort).toBeUndefined();
+      expect((await prefs()).RelayServerStaticEndpoints).toBeUndefined();
+      expect((await execute("exit 17")).exitCode).toBe(17);
+    });
 
     test("a session runs commands on the machine", async () => {
       await tailnet.node({ name: "server", user: "alice@", ssh: true });

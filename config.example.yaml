@@ -50,6 +50,10 @@ server:
   # password: ""
   # password_path: "/run/secrets/headplane_password"
 
+  # Optional shared Headscale identity for Browser SSH with password sign-in.
+  # Use the ID of a dedicated user with narrowly scoped network and SSH rules.
+  # password_ssh_user_id: 42
+
   # Optional proxy authentication mode. When enabled, Headplane trusts identity
   # headers from requests that come directly from one of `allowed_cidrs` and
   # uses `headscale.api_key` for Headscale API access.

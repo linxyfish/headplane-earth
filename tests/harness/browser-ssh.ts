@@ -13,12 +13,14 @@ export interface BrowserSshSession {
   user: string;
   // Typed into the terminal once it connects.
   input: string;
+  command?: string;
   timeoutMs?: number;
 }
 
 export interface BrowserSshResult {
   output: string;
   events: string[];
+  exitCode?: number;
   error?: string;
 }
 

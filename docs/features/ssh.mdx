@@ -34,13 +34,45 @@ machine with Tailscale SSH.
   regular SSH server doesn't work, because the browser signs in through
   Tailscale rather than with a password or key.
 - The [Headplane Agent](/features/agent), turned on.
-- An account linked to a Headscale user, since the session connects as that
-  user. That takes [SSO](/features/sso) or
-  [proxy authentication](/features/proxy-auth); API key sessions can't use
-  Browser SSH.
+- A linked Headscale user for [SSO](/features/sso), proxy or JWT sign-in,
+  or a dedicated Headscale user for [password sign-in](#password-sign-in).
+  API key sessions cannot use Browser SSH.
 - Headscale reachable from people's browsers, with WebSocket upgrades
   forwarded, and CORS headers if Headplane is on another domain. See
   [Reverse proxy](/configuration/reverse-proxy).
+
+## Password sign-in
+
+1. Create a dedicated Headscale user and look up its numeric ID with
+   `headscale users list`. Limit its network access to the intended targets and
+   TCP port 22. Allow only the required Linux accounts in the SSH policy.
+2. Set `server.password_ssh_user_id` in Headplane YAML to this positive integer,
+   or set `HEADPLANE_SERVER__PASSWORD_SSH_USER_ID` in the service environment.
+   Restart Headplane. An unset or missing user blocks password SSH.
+3. Open **Machines → SSH** and enter a Linux username. The dashboard password
+   stays with Headplane. Every password administrator joins with the same
+   Headscale identity and inherits all its network access. Use SSO for
+   individual attribution.
+
+## Peer Relay
+
+From **Machines → Manage → Push Peer Relay settings via SSH**, choose an
+account with permission to run `tailscale set`. This form requires machine
+management permission, Tailscale SSH and a client with Peer Relay support.
+Rebuild the Browser SSH module alongside the web app on native installations.
+
+- Enable or update the UDP listening port (1–65535). For NAT, enter the
+  externally reachable endpoint, for example `192.0.2.1:41000` forwarded to
+  UDP 40000. Separate up to 16 literal IP endpoints with commas. Enclose IPv6
+  addresses in brackets. A blank list clears existing static endpoints.
+- Review the target, account and command. Confirm to run it once over SSH.
+  Follow any SSH policy sign-in prompt. Exit code zero means the CLI accepted
+  the settings. If the connection breaks, check the device before retrying.
+- Configure UDP forwarding, firewall and relay grants separately. Check the
+  resulting path from a client. This operation does not configure RouterOS,
+  start a stopped container or change DERP.
+- To stop relaying, choose **Disable** and confirm. This clears the port and
+  endpoints. Reapply previous values manually to restore them.
 
 ## Opening a session
 
@@ -99,8 +131,8 @@ See [Headplane Agent](/features/agent).
 
 **Error:** "Sign in with SSO to use browser SSH."
 
-The session connects as the signed-in person's Headscale user, and an API key
-session has none. Sign in with SSO or proxy authentication instead.
+API key sessions have no SSH identity. Use an individual login or set up
+[password sign-in](#password-sign-in).
 
 ### User not linked
 

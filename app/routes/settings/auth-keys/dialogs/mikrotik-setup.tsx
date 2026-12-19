@@ -25,6 +25,8 @@ import {
   relayRepository,
   validHostname,
   validPort,
+  validProxyPort,
+  type RelayProtocol,
   validRelayPorts,
   validRegion,
   validRelayServer,
@@ -69,13 +71,19 @@ export default function MikroTikSetup({ authKey, url }: { authKey: string; url: 
   );
 }
 
-export type RelayFields = { hostname: string; region: string; port: string; stunPort: string };
+export type RelayFields = {
+  protocol?: RelayProtocol;
+  hostname: string;
+  region: string;
+  port: string;
+  stunPort: string;
+};
 
 interface SetupProps {
   authKey: string | null;
   url: string;
   fixedMode?: "derp" | "node";
-  initial?: RelayFields;
+  initial?: RelayFields & { wan?: string; proxyIp?: string; proxyPort?: string; offline?: boolean };
   lockRegion?: boolean;
   publish?: (values: RelayFields) => ReactNode;
 }
@@ -101,12 +109,32 @@ export function SetupForm({ authKey, url, fixedMode, initial, lockRegion, publis
 
   const [mode, setMode] = useState<Deployment["mode"]>(fixedMode ?? "node");
   const [hostname, setHostname] = useState(initial?.hostname ?? "");
-  const [port, setPort] = useState(initial?.port ?? "443");
+  const [protocol, setProtocol] = useState<RelayProtocol>(initial?.protocol ?? "https");
+  const http = protocol === "http";
+  const [proxyIp, setProxyIp] = useState(initial?.proxyIp ?? "");
+  const [proxyPort, setProxyPort] = useState(initial?.proxyPort ?? "8443");
+  const [proxyInterface, setProxyInterface] = useState("");
+  const [customPort, setCustomPort] = useState<string>();
+  const port = customPort ?? (http && !initial?.hostname ? "443" : (initial?.port ?? "443"));
   const [stunPort, setStunPort] = useState(initial?.stunPort ?? "3478");
   const [region, setRegion] = useState(initial?.region ?? "900");
-  const [relayWan, setRelayWan] = useState("");
-  const [offline, setOffline] = useState(false);
-  const relay = { hostname, region, port, stunPort, wan: relayWan, offline };
+  const [relayWan, setRelayWan] = useState(initial?.wan ?? "");
+  const [offline, setOffline] = useState(initial?.offline ?? false);
+  const relay = {
+    hostname,
+    region,
+    port,
+    stunPort,
+    wan: relayWan,
+    offline,
+    protocol,
+    proxyIp,
+    proxyPort,
+    proxyInterface,
+  };
+  const validProxy =
+    !http ||
+    (validPeer(proxyIp) && validProxyPort(proxyPort) && validWan(proxyInterface || relayWan));
   const validMap =
     validHostname(hostname, server) &&
     validRegion(region) &&
@@ -117,7 +145,7 @@ export function SetupForm({ authKey, url, fixedMode, initial, lockRegion, publis
   const ready =
     serverOK &&
     (!withNode || !forward || (validWan(wan) && validPeer(peer))) &&
-    (!withRelay || (validWan(relayWan) && validMap));
+    (!withRelay || (validWan(relayWan) && validMap && validProxy));
   const filename = { node: "headscale.rsc", derp: "derper.rsc", hybrid: "headscale-derper.rsc" }[
     mode
   ];
@@ -159,6 +187,7 @@ export function SetupForm({ authKey, url, fixedMode, initial, lockRegion, publis
           void tracker.submit(
             {
               intent: "track",
+              protocol,
               hostname,
               region,
               port,
@@ -232,6 +261,29 @@ export function SetupForm({ authKey, url, fixedMode, initial, lockRegion, publis
       />
       {withRelay && (
         <>
+          <fieldset className="grid grid-cols-2 gap-2">
+            <legend className="mb-1 font-medium">
+              {t("DERP container protocol", "DERP 容器协议")}
+            </legend>
+            {(["https", "http"] as const).map((value) => (
+              <label
+                key={value}
+                className="border-line has-checked:border-accent has-checked:bg-subtle flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg border px-2 text-center"
+              >
+                <input
+                  type="radio"
+                  className="accent-accent"
+                  name="relay-protocol"
+                  value={value}
+                  checked={protocol === value}
+                  onChange={() => setProtocol(value)}
+                />
+                {value === "http"
+                  ? t("HTTP via proxy", "HTTP 回源")
+                  : t("HTTPS direct", "HTTPS 直连")}
+              </label>
+            ))}
+          </fieldset>
           <Input
             label={t("Public DERP hostname", "DERP 公网域名")}
             placeholder="derp.example.com"
@@ -269,7 +321,7 @@ export function SetupForm({ authKey, url, fixedMode, initial, lockRegion, publis
               label={t("Public DERP TCP port", "公网 DERP TCP 端口")}
               inputMode="numeric"
               value={port}
-              onChange={setPort}
+              onChange={setCustomPort}
               invalid={!validPort(port) || port === "80"}
               errorMessage={t("Use 1–65535 except 80.", "请输入 1 至 65535，80 除外。")}
             />
@@ -285,12 +337,53 @@ export function SetupForm({ authKey, url, fixedMode, initial, lockRegion, publis
               )}
             />
           </div>
+          {http && (
+            <>
+              <div className="grid grid-cols-2 gap-3">
+                <Input
+                  label={t("Proxy source IPv4", "代理源 IPv4")}
+                  placeholder="10.0.4.8"
+                  value={proxyIp}
+                  onChange={setProxyIp}
+                  invalid={!!proxyIp && !validPeer(proxyIp)}
+                  errorMessage={t("Enter one IPv4 address.", "请填写单个 IPv4 地址。")}
+                />
+                <Input
+                  label={t("Router origin TCP port", "路由器回源 TCP 端口")}
+                  value={proxyPort}
+                  inputMode="numeric"
+                  onChange={setProxyPort}
+                  invalid={!validProxyPort(proxyPort)}
+                  errorMessage={t(
+                    "Use 1–65535 except 80 and 443.",
+                    "请用 1 至 65535，80、443 除外。",
+                  )}
+                />
+              </div>
+              <Input
+                label={t(
+                  "Proxy ingress interface (defaults to WAN)",
+                  "代理入站接口（默认沿用 WAN）",
+                )}
+                placeholder={relayWan || "ether1"}
+                value={proxyInterface}
+                onChange={setProxyInterface}
+                invalid={!!proxyInterface && !validWan(proxyInterface)}
+                errorMessage={t("Check the interface name.", "请检查接口名。")}
+              />
+            </>
+          )}
           {validRelayPorts(port, stunPort, mode === "hybrid") && (
             <Callout variant="warning">
-              {port === "443" ? (
+              {http ? (
                 t(
-                  "Reserve TCP 80 and 443 for automatic certificates and DERP. If a proxy uses them, choose 8443 and supply a certificate.",
-                  "自动签发证书和中继需要 TCP 80、443。如果反向代理已占用，请改用 8443 并提供证书。",
+                  `Serve HTTPS on public TCP ${port} at the proxy. Forward HTTP/1.1 with Upgrade to the router on TCP ${validProxyPort(proxyPort) ? proxyPort : "…"} → container 8080. Only the specified proxy IPv4 can use this rule. Use a trusted network.`,
+                  `代理在公网 TCP ${port} 提供 HTTPS，保留 HTTP/1.1 Upgrade，回源到路由器 TCP ${validProxyPort(proxyPort) ? proxyPort : "…"} → 容器 8080。仅转发指定代理 IPv4 的请求，请使用可信内网。`,
+                )
+              ) : port === "443" ? (
+                t(
+                  "Reserve TCP 80 and 443 for automatic certificates and DERP. If a proxy uses them, select HTTP via proxy or use 8443 with a certificate.",
+                  "自动签发证书和中继需要 TCP 80、443。若已占用，可选择 HTTP 回源，或改用 8443 并提供证书。",
                 )
               ) : (
                 <>
@@ -461,8 +554,8 @@ export function SetupForm({ authKey, url, fixedMode, initial, lockRegion, publis
             checked={remember}
             onCheckedChange={setRemember}
             description={t(
-              "Save the region, hostname and ports to Headplane for other operators. This does not publish the region.",
-              "将区域、域名和端口保存到 Headplane，其他管理员可见。不会自动发布。",
+              "Save the region, hostname, protocol and public ports to Headplane for other operators. This does not publish the region.",
+              "将区域、域名、容器协议和公网端口保存到 Headplane，其他管理员可见。不会自动发布。",
             )}
           />
           {mode === "derp" &&
@@ -549,7 +642,7 @@ export function SetupForm({ authKey, url, fixedMode, initial, lockRegion, publis
         )}
       </p>
       <CodeBlock>{`/import file-name=${filename}`}</CodeBlock>
-      {withRelay && publish && validMap && publish({ hostname, region, port, stunPort })}
+      {withRelay && publish && validMap && publish({ hostname, region, port, stunPort, protocol })}
       {withRelay && !publish && (
         <p className="text-muted">
           {t(

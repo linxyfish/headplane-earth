@@ -39,6 +39,8 @@ const basePath = type(/^(\/(?!\.\.?(\/|$))[\w.~-]+)+$/).describe(
   "a path like /admin, without a trailing slash",
 );
 
+const passwordSSHUserId = type("1 <= number.integer <= 9007199254740991").optional();
+
 const serverConfig = type({
   host: 'string.ip = "0.0.0.0"',
   port: "number.integer = 3000",
@@ -48,6 +50,7 @@ const serverConfig = type({
   info_secret: "string?",
 
   password: "string?",
+  password_ssh_user_id: passwordSSHUserId,
   cookie_secret: "(32 <= string <= 32)",
   cookie_secure: "boolean = true",
   cookie_domain: "string.lower?",
@@ -94,6 +97,7 @@ const partialServerConfig = type({
   info_secret: "string?",
 
   password: "string?",
+  password_ssh_user_id: passwordSSHUserId,
   password_path: "string?",
   cookie_secret: "(32 <= string <= 32)?",
   cookie_secure: "boolean?",

@@ -1,6 +1,7 @@
 import {
   buildMikroTikScript,
   selectStorage,
+  validPeer,
   validServer,
   validWan,
   type MikroTikOptions,
@@ -9,7 +10,14 @@ import {
 export const relayRegistry = "https://docker.aab.icu";
 export const relayRepository = "derper:v1.102.5";
 
+export type RelayProtocol = "https" | "http";
+
 export interface RelayOptions {
+  // Only the origin changes. The public DERP endpoint always speaks TLS.
+  protocol?: RelayProtocol;
+  proxyIp?: string;
+  proxyPort?: string;
+  proxyInterface?: string;
   offline?: boolean;
   port?: string;
   stunPort?: string;
@@ -51,7 +59,17 @@ export function validRelayPorts(port: string, stunPort: string, hybrid = false) 
   );
 }
 
-export function buildRelayMap({ hostname, region, port = "443", stunPort = "3478" }: RelayOptions) {
+export function validProxyPort(value: string) {
+  return validPort(value) && value !== "80" && value !== "443";
+}
+
+export function buildRelayMap({
+  hostname,
+  region,
+  port = "443",
+  stunPort = "3478",
+  protocol = "https",
+}: RelayOptions) {
   if (!validRelayPorts(port, stunPort)) throw new Error("Invalid DERP ports");
   if (!validHostname(hostname, "") || !validRegion(region)) throw new Error("Invalid DERP region");
   return `regions:
@@ -65,7 +83,7 @@ export function buildRelayMap({ hostname, region, port = "443", stunPort = "3478
         hostname: "${hostname}"
         derpport: ${port}
         stunport: ${stunPort}
-        canport80: ${port === "443"}
+        canport80: ${protocol === "https" && port === "443"}
 `;
 }
 
@@ -116,9 +134,23 @@ export function buildDeployment(options: Deployment, progress?: InstallProgress)
   if (options.mode === "node") return buildMikroTikScript(options);
   const {
     server,
-    relay: { hostname, wan, region, port = "443", stunPort = "3478" },
+    relay: {
+      hostname,
+      wan,
+      region,
+      port = "443",
+      stunPort = "3478",
+      protocol = "https",
+      proxyIp = "",
+      proxyPort = "",
+      proxyInterface,
+    },
   } = options;
+  const http = protocol === "http";
+  const originInterface = proxyInterface || wan;
   if (
+    (protocol !== "https" && protocol !== "http") ||
+    (http && (!validPeer(proxyIp) || !validProxyPort(proxyPort) || !validWan(originInterface))) ||
     !validRelayServer(server) ||
     !validHostname(hostname, server) ||
     !validRegion(region) ||
@@ -160,24 +192,39 @@ export function buildDeployment(options: Deployment, progress?: InstallProgress)
     : "";
   const image = relaySource(options.relay.offline === true, options.mode === "hybrid");
   const verify = server.replace(/\/+$/, "") + "/verify";
-  const automatic = port === "443";
+  const automatic = !http && port === "443";
   const ports = [
-    ["tcp", port, "443"],
+    http ? ["tcp", proxyPort, "8080"] : ["tcp", port, "443"],
     ["udp", stunPort, "3478"],
   ];
   if (automatic) ports.push(["tcp", "80", "80"]);
-  const storageCheck = automatic
-    ? '    :if ([:len [/file/find where name=$hpRelayRoot or name=$hpRelayState]] > 0) do={ :error "Existing DERP data on disk" }'
-    : `    :local hpCertBase ($hpRelayState . "/certs/${hostname}")
+  const storageCheck =
+    automatic || http
+      ? '    :if ([:len [/file/find where name=$hpRelayRoot or name=$hpRelayState]] > 0) do={ :error "Existing DERP data on disk" }'
+      : `    :local hpCertBase ($hpRelayState . "/certs/${hostname}")
     :local hpCert ($hpCertBase . ".crt")
     :local hpPrivate ($hpCertBase . ".key")
     :local hpIdentity ($hpRelayState . "/derper.key")
     :if ([:len [/file/find where name=$hpRelayRoot or name=$hpIdentity]] > 0) do={ :error "Existing DERP data on disk" }
     :if ([:len [/file/find where name=$hpCert]] != 1 || [:len [/file/find where name=$hpPrivate]] != 1) do={ :error ("Upload TLS chain and private key: " . $hpCert . " and " . $hpPrivate) }`;
-  const args = `-hostname=${hostname} -certmode=${automatic ? "letsencrypt" : "manual"} -certdir=/data/certs -c=/data/derper.key -a=:443 -http-port=${automatic ? "80" : "-1"} -stun-port=3478 -verify-client-url=${verify} -verify-client-url-fail-open=false`;
+  // derper uses TLS on :443 or with manual certificates. -http-port is a redirect listener.
+  const cert = http
+    ? ""
+    : ` -certmode=${automatic ? "letsencrypt" : "manual"} -certdir=/data/certs`;
+  const args = `-hostname=${hostname}${cert} -c=/data/derper.key -a=:${http ? "8080" : "443"} -http-port=${automatic ? "80" : "-1"} -stun-port=3478 -verify-client-url=${verify} -verify-client-url-fail-open=false`;
+  const rules = ports.map(([proto, incoming, target]) => {
+    const restricted = http && proto === "tcp";
+    const source = restricted ? ` src-address=${proxyIp}/32` : "";
+    return `    /ip/firewall/nat/add chain=dstnat in-interface="${restricted ? originInterface : wan}" dst-address-type=local${source} protocol=${proto} dst-port=${incoming} action=dst-nat to-addresses=172.31.255.6 to-ports=${target} comment="hp-derper"`;
+  });
   return `# Headplane - RouterOS 7.24+ - DERP ${region}${progress || (options.mode === "hybrid" && options.key !== null) ? " - contains a secret. Delete after import." : ""}
 {
-${start}${image.preflight}
+${start}${image.preflight}${
+    http && originInterface !== wan
+      ? `
+    :if ([:len [/interface/find where name="${originInterface}"]] != 1) do={ :error "DERP proxy interface not found" }`
+      : ""
+  }
     :if ([:len [/interface/find where name="${wan}"]] != 1) do={ :error "DERP WAN interface not found" }
     :if ([:len [/container/find where name="hp-derper"]] > 0 || [:len [/interface/find where name="hp-derp-veth"]] > 0 || [:len [/container/mounts/find where list="hp-derp"]] > 0 || [:len [/ip/firewall/nat/find where comment="hp-derper"]] > 0) do={ :error "Review existing hp-derper resources before importing" }
     :foreach hpAddress in=[/ip/address/find] do={
@@ -214,7 +261,7 @@ ${stage(3)}    /ip/address/add address=172.31.255.5/30 interface=hp-derp-veth co
     :delay 5s
     :if ([:len [/container/find where name="hp-derper" and running]] != 1) do={ :error "DERP failed to start. Check container logs." }
     /container/set $hpRelay start-on-boot=yes
-${stage(4)}${ports.map(([proto, port, target]) => `    /ip/firewall/nat/add chain=dstnat in-interface="${wan}" dst-address-type=local protocol=${proto} dst-port=${port} action=dst-nat to-addresses=172.31.255.6 to-ports=${target} comment="hp-derper"`).join("\n")}
+${stage(4)}${rules.join("\n")}
 ${stage(5)}${end}    :put "DERP process running. Test HTTPS and STUN from outside, then add region ${region} to Headscale."
 }
 `.replaceAll("\n", "\r\n");

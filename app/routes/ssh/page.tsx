@@ -11,16 +11,17 @@ import Shell from "~/routes/auth/login/shell";
 import {
   agentsContext,
   appConfigContext,
+  authContext,
   headscaleContext,
   requestApiContext,
 } from "~/server/context";
-import { isUserPrincipal } from "~/server/web/auth";
 import { autoLink } from "~/server/web/link";
 import { useTranslation } from "~/utils/i18n";
 
 import type { Route } from "./+types/page";
 import { isSSHError, SSHError, sshErrors } from "./errors";
 import Ghostty from "./ghostty.client";
+import RelaySettings from "./relay-settings";
 import UserPrompt from "./user-prompt";
 import { connectTailnet, MissingWasmError } from "./wasm.client";
 
@@ -42,10 +43,15 @@ export async function loader({ request, params, context, url }: Route.LoaderArgs
   }
 
   const { principal, api } = await getRequestApi(request);
-  if (!isUserPrincipal(principal)) {
+  if (principal.kind === "api_key") {
     throw data(sshErrors.oidc_required, 403);
   }
+  const passwordUserId = config.server.password_ssh_user_id;
+  if (principal.kind === "password" && !passwordUserId) {
+    throw data(sshErrors.password_identity, 403);
+  }
 
+  const configureRelay = url.searchParams.get("configure") === "relay";
   const hostname = params.id;
   const username = url.searchParams.get("user") || undefined;
 
@@ -55,14 +61,26 @@ export async function loader({ request, params, context, url }: Route.LoaderArgs
     throw data(sshErrors.node_not_found(hostname), 404);
   }
 
+  if (configureRelay && context.get(authContext).nodeAccess(principal, node) !== "full") {
+    throw data(sshErrors.manage_required, 403);
+  }
+
   if (!node.online) {
-    return { hostname, username, offline: true, node: undefined, compatibilityWarning };
+    return {
+      hostname,
+      username,
+      configureRelay,
+      offline: true,
+      node: undefined,
+      compatibilityWarning,
+    };
   }
 
   if (!username) {
     return {
       hostname,
       username: undefined,
+      configureRelay,
       offline: false,
       node: undefined,
       compatibilityWarning,
@@ -72,11 +90,16 @@ export async function loader({ request, params, context, url }: Route.LoaderArgs
   // The user must exist within Headscale to generate a pre-auth key
   const users = await api.users.list();
   const headscaleUserId =
-    principal.user.headscaleUserId ?? (await autoLink({ request, context }, principal));
+    principal.kind === "password"
+      ? String(passwordUserId)
+      : (principal.user.headscaleUserId ?? (await autoLink({ request, context }, principal)));
   const hsUser = users.find((u) => u.id === headscaleUserId);
 
   if (!hsUser) {
-    throw data(sshErrors.user_not_linked, 404);
+    throw data(
+      principal.kind === "password" ? sshErrors.password_identity : sshErrors.user_not_linked,
+      404,
+    );
   }
 
   const preAuthKey = await api.preAuthKeys.create({
@@ -91,6 +114,7 @@ export async function loader({ request, params, context, url }: Route.LoaderArgs
   return {
     hostname,
     username,
+    configureRelay,
     offline: false,
     node: {
       ipAddress: node.ipAddresses[0],
@@ -123,7 +147,7 @@ function generateHostname(username: string) {
 
 export default function Page({ loaderData }: Route.ComponentProps) {
   const { t } = useTranslation();
-  const { hostname, username, offline, node, compatibilityWarning } = loaderData;
+  const { hostname, username, offline, node, configureRelay, compatibilityWarning } = loaderData;
   const wasmUrl = useHref("/hp_ssh.wasm");
   preload(wasmUrl, { as: "fetch", type: "application/wasm", crossOrigin: "anonymous" });
 
@@ -150,7 +174,7 @@ export default function Page({ loaderData }: Route.ComponentProps) {
     return (
       <>
         <BrowserSSHCompatibilityBanner warning={compatibilityWarning} />
-        <UserPrompt hostname={hostname} />
+        <UserPrompt hostname={hostname} configureRelay={configureRelay} />
       </>
     );
   }
@@ -158,7 +182,13 @@ export default function Page({ loaderData }: Route.ComponentProps) {
   return (
     <>
       <BrowserSSHCompatibilityBanner warning={compatibilityWarning} />
-      <SSHConsole hostname={hostname} username={username} node={node} wasmUrl={wasmUrl} />
+      <SSHConsole
+        configureRelay={configureRelay}
+        hostname={hostname}
+        username={username}
+        node={node}
+        wasmUrl={wasmUrl}
+      />
     </>
   );
 }
@@ -198,11 +228,13 @@ function BrowserSSHCompatibilityBanner({
 }
 
 function SSHConsole({
+  configureRelay,
   hostname,
   username,
   node,
   wasmUrl,
 }: {
+  configureRelay: boolean;
   hostname: string;
   username: string;
   wasmUrl: string;
@@ -211,6 +243,7 @@ function SSHConsole({
   const { t } = useTranslation();
   const [ipn, setIpn] = useState<IPN | null>(null);
   const [isTerminalShown, setIsTerminalShown] = useState(false);
+  const [failed, setFailed] = useState(false);
   const [isWasmMissing, setIsWasmMissing] = useState(false);
   const [authUrl, setAuthUrl] = useState<string>();
   const [status, setStatus] = useState(t("Joining Tailnet…", "正在加入网络…"));
@@ -235,7 +268,9 @@ function SSHConsole({
       wasmUrl,
       wasmHelperUrl,
       onPanic: (error) => {
-        if (!cancelled) setStatus(t(`Tailnet node stopped: ${error}`, `网络节点已停止：${error}`));
+        if (cancelled) return;
+        setFailed(true);
+        setStatus(t(`Tailnet node stopped: ${error}`, `网络节点已停止：${error}`));
       },
     }).then(
       (instance) => {
@@ -245,6 +280,7 @@ function SSHConsole({
       },
       (error: unknown) => {
         if (cancelled) return;
+        setFailed(true);
         if (error instanceof MissingWasmError) {
           setIsWasmMissing(true);
           return;
@@ -266,6 +302,20 @@ function SSHConsole({
 
   if (isWasmMissing) {
     return <SSHError {...sshErrors.wasm_missing} />;
+  }
+
+  if (failed) {
+    return (
+      <Shell title={t("SSH connection failed", "SSH 连接失败")} description={status}>
+        <Button onClick={() => window.location.reload()}>{t("Reconnect", "重新连接")}</Button>
+      </Shell>
+    );
+  }
+
+  if (configureRelay && ipn) {
+    return (
+      <RelaySettings ipn={ipn} hostname={hostname} username={username} ipAddress={node.ipAddress} />
+    );
   }
 
   return (

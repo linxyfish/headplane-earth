@@ -10,16 +10,24 @@ import { SSH_DOCS_URL } from "./errors";
 
 interface UserPromptProps {
   hostname: string;
+  configureRelay: boolean;
 }
 
-export default function UserPrompt({ hostname }: UserPromptProps) {
+export default function UserPrompt({ hostname, configureRelay }: UserPromptProps) {
   const { t } = useTranslation();
   return (
     <Shell
-      description={t(
-        "Pick the user to sign in as. Your policy's SSH rules decide which ones are allowed.",
-        "选择登录用户名，允许使用的账号由 SSH 策略决定。",
-      )}
+      description={
+        configureRelay
+          ? t(
+              "Enter a Linux account allowed to run tailscale set. Review the command before applying it.",
+              "请输入有权运行 tailscale set 的 Linux 账号。连接后可预览并确认下发。",
+            )
+          : t(
+              "Pick the user to sign in as. Your policy's SSH rules decide which ones are allowed.",
+              "选择登录用户名，允许使用的账号由 SSH 策略决定。",
+            )
+      }
       title={t(`Connect to ${hostname}`, `连接到 ${hostname}`)}
     >
       <Form
@@ -49,7 +57,7 @@ export default function UserPrompt({ hostname }: UserPromptProps) {
           spellCheck={false}
         />
         <Button className="w-full" type="submit" variant="primary">
-          {t("Connect", "连接")}
+          {configureRelay ? t("Configure Peer Relay", "配置 Peer Relay") : t("Connect", "连接")}
         </Button>
       </Form>
       <p className="text-muted mt-6 text-sm">

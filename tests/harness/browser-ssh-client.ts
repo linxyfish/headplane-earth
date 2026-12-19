@@ -10,6 +10,7 @@ interface Options {
   host: string;
   user: string;
   input: string;
+  command?: string;
   timeoutMs: number;
 }
 
@@ -17,13 +18,14 @@ const options = JSON.parse(process.env.BROWSER_SSH ?? "") as Options;
 const started = Date.now();
 const events: string[] = [];
 let output = "";
+let exitCode: number | undefined;
 
 function note(event: string) {
   events.push(`${Date.now() - started}ms ${event}`);
 }
 
 function finish(error?: string) {
-  console.log(`RESULT ${JSON.stringify({ output, events, error })}`);
+  console.log(`RESULT ${JSON.stringify({ output, events, error, exitCode })}`);
   process.exit(error ? 1 : 0);
 }
 
@@ -75,7 +77,7 @@ function startSsh() {
   let isTyped = false;
 
   function typeWhenQuiet() {
-    if (!isConnected || isTyped) return;
+    if (options.command !== undefined || !isConnected || isTyped) return;
 
     clearTimeout(typing);
     typing = setTimeout(() => {
@@ -85,6 +87,10 @@ function startSsh() {
   }
 
   ipn.ssh(options.host, options.user, {
+    command: options.command,
+    onExit: (code) => {
+      exitCode = code;
+    },
     writeFn: (data) => {
       output += data;
       appendFileSync(`/tmp/${options.hostname}.out`, data);

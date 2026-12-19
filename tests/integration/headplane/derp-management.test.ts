@@ -45,7 +45,8 @@ test.runIf(process.env.HP_TEST_DIY_IMAGE).each(["database", "file", "no ACL path
     const auditor = (await app.signIn("auditor")).cookie;
     const load = async () =>
       (await app.call(loader, "/derp", { as })) as Awaited<ReturnType<typeof loader>>;
-    const id = "900:relay.example.com:8443:3479";
+    const port = empty ? 8443 : 443;
+    const id = `900:relay.example.com:${port}:3479`;
     const checked = Date.now();
     const valid = { status: "ok" as const, detail: "正常", detailEn: "OK" };
     const result = { dns: valid, tls: valid, https: valid, stun: valid };
@@ -54,7 +55,8 @@ test.runIf(process.env.HP_TEST_DIY_IMAGE).each(["database", "file", "no ACL path
       id,
       hostname: form.hostname,
       region: 900,
-      port: 8443,
+      port,
+      protocol: empty ? "https" : "http",
       stunPort: 3479,
       updated: checked,
     });
@@ -78,7 +80,7 @@ test.runIf(process.env.HP_TEST_DIY_IMAGE).each(["database", "file", "no ACL path
     expect(statusOf(await publish({}, auditor))).toBe(403);
     expect(statusOf(await publish({ revision: "stale" }))).toBe(409);
     expect(statusOf(await publish({ checked: "1234" }))).toBe(409);
-    expect(await publish({ hostname: "other.example.com", port: "443" })).toMatchObject({
+    expect(await publish({ hostname: "other.example.com", port: "9433" })).toMatchObject({
       ok: true,
     });
     const after = await load();
@@ -97,7 +99,7 @@ test.runIf(process.env.HP_TEST_DIY_IMAGE).each(["database", "file", "no ACL path
       );
       expect(map.regions[900].nodes[0]).toMatchObject({
         hostname: form.hostname,
-        derpport: 8443,
+        derpport: port,
         stunport: 3479,
         canport80: false,
       });
@@ -106,7 +108,7 @@ test.runIf(process.env.HP_TEST_DIY_IMAGE).each(["database", "file", "no ACL path
       expect(after.regions).toContainEqual(
         expect.objectContaining({
           hostname: form.hostname,
-          port: 8443,
+          port,
           stunPort: 3479,
           canPort80: false,
         }),
@@ -133,7 +135,7 @@ test("track an unpublished relay on a file policy without exposing or replaying 
   const { cookie: as } = await app.signIn("network_admin");
   const auditor = (await app.signIn("auditor")).cookie;
   const token = "a".repeat(64);
-  const track = { ...form, intent: "track", token };
+  const track = { ...form, intent: "track", token, protocol: "http" };
   const load = async () =>
     (await app.call(loader, "/derp", { as: auditor })) as Awaited<ReturnType<typeof loader>>;
   const send = (stage: string, secret = token) =>
@@ -147,7 +149,9 @@ test("track an unpublished relay on a file policy without exposing or replaying 
   ).toBe(400);
   expect(await app.call(action, "/derp", { as, form: track })).toMatchObject({ ok: true });
   const page = await load();
-  expect(page.deployments).toMatchObject([{ region: 900, hostname: form.hostname, stage: 0 }]);
+  expect(page.deployments).toMatchObject([
+    { region: 900, hostname: form.hostname, stage: 0, protocol: "http" },
+  ]);
   expect(JSON.stringify(page)).not.toContain(token);
   expect(page.deployments[0]).not.toHaveProperty("tokenHash");
   expect(statusOf(await send("1", "b".repeat(64)))).toBe(403);
@@ -162,6 +166,12 @@ test("track an unpublished relay on a file policy without exposing or replaying 
   expect(statusOf(await send("3-failed"))).toBe(204);
   expect(statusOf(await send("5"))).toBe(403);
   expect((await load()).deployments).toMatchObject([{ stage: 3, failed: true }]);
+  expect(
+    await app.call(action, "/derp", { as, form: { ...form, intent: "track", protocol: "https" } }),
+  ).toMatchObject({ ok: true });
+  expect((await load()).deployments).toMatchObject([
+    { protocol: "https", stage: 0, failed: false, expires: null },
+  ]);
   expect(
     await app.call(action, "/derp", { as, form: { ...form, intent: "forget" } }),
   ).toMatchObject({ ok: true });

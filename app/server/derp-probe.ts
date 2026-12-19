@@ -324,8 +324,13 @@ export function stunMapping(packet: Buffer, tx: Buffer) {
       // The mask is the cookie followed by the transaction ID for IPv6.
       for (let i = 0; i < bytes.length; i++) bytes[i] ^= packet[4 + i];
     }
+    // Dual-stack STUN servers can encode an IPv4 peer as ::ffff:a.b.c.d.
+    const mappedV4 =
+      family === 2 && bytes.readBigUInt64BE(0) === 0n && bytes.readUInt32BE(8) === 0xffff;
     const address =
-      family === 1 ? bytes.join(".") : bytes.toString("hex").match(/.{4}/g)!.join(":");
+      family === 1 || mappedV4
+        ? bytes.subarray(-4).join(".")
+        : bytes.toString("hex").match(/.{4}/g)!.join(":");
     if (xor) xorMapped ??= address;
     else mapped ??= address;
   }
