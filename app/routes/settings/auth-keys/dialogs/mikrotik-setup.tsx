@@ -1,4 +1,4 @@
-import { Download, Router } from "lucide-react";
+import { Download } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { useFetcher, useHref, useRouteLoaderData, Link } from "react-router";
 
@@ -33,17 +33,18 @@ import {
   type Deployment,
 } from "~/utils/mikrotik-deployment";
 
-export function MikroTikDialog({ url, fixedMode }: { url: string; fixedMode?: "node" }) {
+export function MikroTikDialog({
+  url,
+  open,
+  onOpenChange,
+}: {
+  url: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
   const { t } = useTranslation();
   return (
-    <Dialog
-      trigger={
-        <Button>
-          <Router className="size-4" />
-          {fixedMode ? t("MikroTik node", "MikroTik 节点") : "MikroTik"}
-        </Button>
-      }
-    >
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogTitle>{t("MikroTik deployment", "MikroTik 部署")}</DialogTitle>
       <DialogDescription>
         {t(
@@ -51,7 +52,7 @@ export function MikroTikDialog({ url, fixedMode }: { url: string; fixedMode?: "n
           "在浏览器中生成 RouterOS 7.24 及以上版本的导入脚本。",
         )}
       </DialogDescription>
-      <SetupForm authKey={null} url={url} fixedMode={fixedMode} />
+      <SetupForm authKey={null} url={url} />
       <DialogActions>
         <DialogClose render={<Button>{t("Done", "完成")}</Button>} />
       </DialogActions>
@@ -82,7 +83,7 @@ export type RelayFields = {
 interface SetupProps {
   authKey: string | null;
   url: string;
-  fixedMode?: "derp" | "node";
+  fixedMode?: "derp";
   initial?: RelayFields & { wan?: string; proxyIp?: string; proxyPort?: string; offline?: boolean };
   lockRegion?: boolean;
   publish?: (values: RelayFields) => ReactNode;

@@ -25,23 +25,21 @@ export default [
 
   // All the main logged-in routes
   layout("layout/app.tsx", [
-    ...prefix("/machines", [
-      index("routes/machines/overview.tsx"),
-      route("/:id", "routes/machines/machine.tsx"),
+    // Keep bookmarked URLs and form actions stable across navigation changes.
+    layout("routes/machines/layout.tsx", [
+      route("/machines", "routes/machines/overview.tsx"),
+      route("/derp", "routes/derp/overview.tsx"),
     ]),
-
-    route("/users", "routes/users/overview.tsx"),
+    route("/machines/:id", "routes/machines/machine.tsx"),
     route("/acls", "routes/acls/overview.tsx"),
-    route("/derp", "routes/derp/overview.tsx"),
     route("/dns", "routes/dns/overview.tsx"),
 
-    ...prefix("/settings", [
-      index("routes/settings/overview.tsx"),
-      layout("routes/settings/layout.tsx", [
-        route("/auth-keys", "routes/settings/auth-keys/overview.tsx"),
-        route("/restrictions", "routes/settings/restrictions/overview.tsx"),
-        route("/agent", "routes/settings/agent.tsx"),
-      ]),
+    route("/settings", "routes/settings/overview.tsx"),
+    layout("routes/settings/layout.tsx", [
+      route("/users", "routes/users/overview.tsx"),
+      route("/settings/auth-keys", "routes/settings/auth-keys/overview.tsx"),
+      route("/settings/restrictions", "routes/settings/restrictions/overview.tsx"),
+      route("/settings/agent", "routes/settings/agent.tsx"),
     ]),
   ]),
 ];

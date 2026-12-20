@@ -1,6 +1,7 @@
-import { NavLink, Outlet } from "react-router";
+import { NavLink, Outlet, useRouteLoaderData } from "react-router";
 
 import PageHeader from "~/components/page-header";
+import type { loader as appLoader } from "~/layout/app";
 import { authContext, headscaleConfigContext } from "~/server/context";
 import cn from "~/utils/cn";
 import { useTranslation } from "~/utils/i18n";
@@ -18,7 +19,9 @@ export async function loader({ request, context }: Route.LoaderArgs) {
 
 export default function Layout({ loaderData }: Route.ComponentProps) {
   const { t } = useTranslation();
+  const access = useRouteLoaderData<typeof appLoader>("layout/app")?.access;
   const items = [
+    ...(access?.users ? [{ to: "/users", label: t("Users", "用户") }] : []),
     { to: "/settings/auth-keys", label: t("Auth keys", "认证密钥") },
     ...(loaderData.hasRestrictions
       ? [{ to: "/settings/restrictions", label: t("Sign-in restrictions", "登录限制") }]
@@ -30,8 +33,8 @@ export default function Layout({ loaderData }: Route.ComponentProps) {
     <>
       <PageHeader
         description={t(
-          "How machines join your tailnet, who can sign in, and the Headplane agent.",
-          "管理设备接入、登录权限和 Headplane Agent。",
+          "Manage users, machine enrollment, sign-in restrictions and the Headplane agent.",
+          "管理用户、设备接入、登录权限和 Headplane Agent。",
         )}
         title={t("Settings", "设置")}
       />
@@ -43,7 +46,7 @@ export default function Layout({ loaderData }: Route.ComponentProps) {
                 <NavLink
                   className={({ isActive }) =>
                     cn(
-                      "focus-ring flex h-8 items-center rounded-md px-2 text-sm whitespace-nowrap",
+                      "focus-ring flex min-h-11 items-center rounded-md px-2 text-sm whitespace-nowrap",
                       isActive
                         ? "bg-subtle text-fg font-medium"
                         : "text-muted hover:bg-hover hover:text-fg",

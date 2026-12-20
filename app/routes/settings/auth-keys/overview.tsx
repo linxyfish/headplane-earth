@@ -28,7 +28,6 @@ import type { Route } from "./+types/overview";
 import { authKeysAction } from "./actions";
 import AuthKeyRow from "./auth-key-row";
 import AddAuthKey from "./dialogs/add-auth-key";
-import { MikroTikDialog } from "./dialogs/mikrotik-setup";
 
 export async function loader({ request, context }: Route.LoaderArgs) {
   const auth = context.get(authContext);
@@ -219,16 +218,13 @@ export default function Page({
         isSubpage
         actions={
           access ? (
-            <>
-              <MikroTikDialog url={url} />
-              <AddAuthKey
-                currentHeadscaleUserId={currentHeadscaleUserId}
-                currentSubject={currentSubject}
-                selfServiceOnly={selfServiceOnly}
-                url={url}
-                users={users}
-              />
-            </>
+            <AddAuthKey
+              currentHeadscaleUserId={currentHeadscaleUserId}
+              currentSubject={currentSubject}
+              selfServiceOnly={selfServiceOnly}
+              url={url}
+              users={users}
+            />
           ) : undefined
         }
         description={

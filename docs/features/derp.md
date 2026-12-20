@@ -12,7 +12,7 @@ for active tests and connection paths.
 
 ## Track deployment and check a relay
 
-Open **DERP** with network and policy read access. A standalone DERP server does not register as a machine. A relay installed before tracking was available can be checked without reinstalling. Enter its dedicated DNS name, region ID, public TLS port and public STUN port, then select **Run checks**. Select **Check another** if other relays are already tracked. For supported single-node policy regions, select the hostname to fill the form.
+Open **Machines → DERP management** with network and policy read access. A standalone DERP server does not register as a machine. A relay installed before tracking was available can be checked without reinstalling. Enter its dedicated DNS name, region ID, public TLS port and public STUN port, then select **Run checks**. Select **Check another** if other relays are already tracked. For supported single-node policy regions, select the hostname to fill the form.
 
 Network and policy writers can check and track relays even with a read-only Headscale policy. Headplane stores up to 100 distinct endpoints and their latest results in its own database, visible to DERP readers. Exports from either MikroTik entry point save these fields by default for writers. Disable **Track this export in DERP** for a local-only export. **Stop tracking** removes the record and revokes pending reports. Neither operation modifies the router or publishes a region.
 
@@ -34,7 +34,7 @@ File publication creates `headplane-derp-<id>.yaml` beside the configuration and
 
 ## Manage a relay region
 
-Open **DERP** in the main navigation with network and policy read access. Search by region, ID or hostname and refresh to read the current map. The table combines the Headscale reports API (or Agent) with policy entries. An entry in the table does not prove that the relay is reachable.
+Open **Machines → DERP management** with network and policy read access. Search by region, ID or hostname and refresh to read the current map. The table combines the Headscale reports API (or Agent) with policy entries. An entry in the table does not prove that the relay is reachable.
 
 Choose **Add DERP relay** to prepare a [MikroTik script](/features/mikrotik) and download YAML. The region export and policy change need no WAN interface. Only a router install needs the interface name. Neither export creates a Headscale key or changes the running network.
 

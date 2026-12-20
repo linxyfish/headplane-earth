@@ -193,6 +193,7 @@ export default function Page({ loaderData }: Route.ComponentProps) {
   return (
     <>
       <PageHeader
+        isSubpage
         actions={
           <CreateUser isDisabled={!loaderData.writable} isOidc={loaderData.oidc !== undefined} />
         }
@@ -230,7 +231,7 @@ export default function Page({ loaderData }: Route.ComponentProps) {
       )}
 
       <section>
-        <h2 className="mb-2 font-semibold">{t("Headplane users", "Headplane 用户")}</h2>
+        <h3 className="mb-2 font-semibold">{t("Headplane users", "Headplane 用户")}</h3>
         {loaderData.headplaneUsers.length === 0 ? (
           <p className="text-muted text-sm">
             {t("No users have signed into Headplane yet.", "暂无用户登录过 Headplane。")}
@@ -268,9 +269,9 @@ export default function Page({ loaderData }: Route.ComponentProps) {
 
       {!loaderData.apiError && loaderData.unlinkedHeadscaleUsers.length > 0 && (
         <section className="mt-10">
-          <h2 className="font-semibold">
+          <h3 className="font-semibold">
             {t("Unlinked Headscale users", "未关联的 Headscale 用户")}
-          </h2>
+          </h3>
           <p className="text-muted mb-2 text-sm">
             {t(
               "These Headscale users have no Headplane account, so Headplane can't manage their access.",

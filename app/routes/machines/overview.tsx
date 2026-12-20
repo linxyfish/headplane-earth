@@ -16,7 +16,6 @@ import {
   type SortDirection,
 } from "~/components/table";
 import Tooltip from "~/components/tooltip";
-import { MikroTikDialog } from "~/routes/settings/auth-keys/dialogs/mikrotik-setup";
 import {
   agentsContext,
   appConfigContext,
@@ -283,15 +282,12 @@ export default function Page({ loaderData }: Route.ComponentProps) {
     <>
       <PageHeader
         actions={
-          <>
-            <MikroTikDialog fixedMode="node" url={loaderData.publicServer ?? loaderData.server} />
-            <NewMachine
-              disabledKeys={loaderData.preAuth ? [] : ["pre-auth"]}
-              isDisabled={!loaderData.writable}
-              server={loaderData.publicServer ?? loaderData.server}
-              users={loaderData.users}
-            />
-          </>
+          <NewMachine
+            canRegister={loaderData.writable}
+            canCreateKey={loaderData.writable && loaderData.preAuth}
+            server={loaderData.publicServer ?? loaderData.server}
+            users={loaderData.users}
+          />
         }
         description={
           <>

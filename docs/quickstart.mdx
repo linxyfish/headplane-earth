@@ -125,13 +125,14 @@ offers two installation methods. Choose one before registering the device.
   `pkgs.tailscale.com`. If the download times out, restore access to that
   host and retry the installation before running the registration command.
 
-Create a user on the **Users** page for whoever owns the device, then choose
+Create a user under **Settings → Users** for whoever owns the device, then choose
 **Add machine** on the **Machines** page:
 
 - **Register machine key** takes the key a device shows after
   `tailscale up --login-server https://headscale.example.com`.
 - **Create auth key** makes a key that joins devices without that step, with
   `tailscale up --login-server https://headscale.example.com --auth-key <key>`.
+- **MikroTik RouterOS** opens the [RouterOS installer](/features/mikrotik) for a node, a DERP relay or both.
 
 <Figure
   alt="The Add machine menu in Headplane"

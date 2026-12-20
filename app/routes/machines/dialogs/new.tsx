@@ -1,4 +1,4 @@
-import { Computer, FileKey2, Plus } from "lucide-react";
+import { Computer, FileKey2, Plus, Router } from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router";
 
@@ -7,6 +7,7 @@ import CodeBlock from "~/components/code-block";
 import Input from "~/components/input";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "~/components/menu";
 import Select from "~/components/select";
+import { MikroTikDialog } from "~/routes/settings/auth-keys/dialogs/mikrotik-setup";
 import type { User } from "~/types";
 import { useTranslation } from "~/utils/i18n";
 import { normalizeRegistrationKey } from "~/utils/register-key";
@@ -15,13 +16,14 @@ import { getUserDisplayName, sortUsersByDisplayName } from "~/utils/user";
 export interface NewMachineProps {
   server: string;
   users: User[];
-  isDisabled?: boolean;
-  disabledKeys?: string[];
+  canRegister: boolean;
+  canCreateKey: boolean;
 }
 
 export default function NewMachine(data: NewMachineProps) {
   const { t } = useTranslation();
   const [isRegisterOpen, setIsRegisterOpen] = useState(false);
+  const [isMikroTikOpen, setIsMikroTikOpen] = useState(false);
   const navigate = useNavigate();
 
   return (
@@ -69,28 +71,29 @@ export default function NewMachine(data: NewMachineProps) {
           required
         />
       </ActionDialog>
-      <Menu disabled={data.isDisabled}>
+      <MikroTikDialog url={data.server} open={isMikroTikOpen} onOpenChange={setIsMikroTikOpen} />
+      <Menu>
         <MenuTrigger className="bg-ink text-ink-fg hover:bg-ink/90 h-8 gap-1.5 rounded-md px-3 text-sm font-medium">
           <Plus className="size-3.5" />
           {t("Add machine", "添加设备")}
         </MenuTrigger>
-        <MenuContent>
-          <MenuItem
-            disabled={data.disabledKeys?.includes("register")}
-            onClick={() => setIsRegisterOpen(true)}
-          >
+        <MenuContent align="end">
+          <MenuItem disabled={!data.canRegister} onClick={() => setIsRegisterOpen(true)}>
             <div className="flex items-center gap-x-3">
               <Computer className="w-4" />
               {t("Register machine key", "注册设备密钥")}
             </div>
           </MenuItem>
-          <MenuItem
-            disabled={data.disabledKeys?.includes("pre-auth")}
-            onClick={() => navigate("/settings/auth-keys")}
-          >
+          <MenuItem disabled={!data.canCreateKey} onClick={() => navigate("/settings/auth-keys")}>
             <div className="flex items-center gap-x-3">
               <FileKey2 className="w-4" />
               {t("Create auth key", "创建认证密钥")}
+            </div>
+          </MenuItem>
+          <MenuItem onClick={() => setIsMikroTikOpen(true)}>
+            <div className="flex items-center gap-x-3">
+              <Router className="w-4" />
+              MikroTik RouterOS
             </div>
           </MenuItem>
         </MenuContent>

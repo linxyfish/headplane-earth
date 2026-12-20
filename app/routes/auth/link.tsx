@@ -100,8 +100,8 @@ export default function Page({ loaderData, actionData }: Route.ComponentProps) {
       </Form>
       <p className="text-muted mt-6 text-sm">
         {t(
-          "You'll add machines and create auth keys as this user. You can change it later from the Users page.",
-          "将以该用户的身份添加设备和创建认证密钥。稍后可在用户页面更改。",
+          "You'll add machines and create auth keys as this user. Change it later under Settings → Users.",
+          "将以该用户的身份添加设备和创建认证密钥。稍后可在“设置 → 用户”中更改。",
         )}
       </p>
       <SignedIn name={loaderData.email} />

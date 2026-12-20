@@ -7,6 +7,7 @@
 
 ## Changes
 
+- Find users under Settings and DERP management under Machines. Choose Add machine → MikroTik RouterOS to prepare a node, a relay or both. Existing bookmarks still work.
 - Open the SSH terminal directly from any machine row or its details. The login page explains how to enable Tailscale SSH when it has not been detected. The terminal shows the current user and host, with disconnect and reconnect controls.
 
 - Use Browser SSH with password sign-in by setting `server.password_ssh_user_id` to a dedicated Headscale user ID. Machine administrators can preview and apply Peer Relay settings over SSH. Native builds need the matching updated Browser SSH module.

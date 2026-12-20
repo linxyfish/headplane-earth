@@ -1,6 +1,7 @@
 import { Check, CircleQuestionMark, Menu as MenuIcon, Monitor, Moon, Sun } from "lucide-react";
 import {
-  NavLink,
+  Link as RouterLink,
+  matchPath,
   unstable_useRoute as useRoute,
   useLocation,
   useNavigate,
@@ -38,14 +39,28 @@ export interface HeaderProps {
 
 export default function Header({ user, access, configAvailable }: HeaderProps) {
   const { t } = useTranslation();
+  const hasSettings = access.settings && configAvailable;
   const tabs = [
-    { to: "/machines", label: t("Machines", "设备"), key: "machines" },
-    { to: "/users", label: t("Users", "用户"), key: "users" },
-    { to: "/acls", label: t("Access controls", "访问控制"), key: "policy" },
-    { to: "/dns", label: "DNS", key: "dns" },
-    { to: "/derp", label: t("DERP", "DERP 管理"), key: "derp" },
-    { to: "/settings", label: t("Settings", "设置"), key: "settings" },
-  ] as const;
+    {
+      to: "/machines",
+      label: t("Machines", "设备"),
+      visible: access.machines,
+      paths: ["/machines/*", "/derp"],
+    },
+    {
+      to: "/acls",
+      label: t("Access controls", "访问控制"),
+      visible: access.policy,
+      paths: ["/acls"],
+    },
+    { to: "/dns", label: "DNS", visible: access.dns && configAvailable, paths: ["/dns"] },
+    {
+      to: hasSettings ? "/settings" : "/users",
+      label: t("Settings", "设置"),
+      visible: hasSettings || access.users,
+      paths: ["/settings/*", "/users"],
+    },
+  ];
 
   const colorSchemes = [
     { value: "system", label: t("System", "跟随系统"), icon: Monitor },
@@ -67,9 +82,12 @@ export default function Header({ user, access, configAvailable }: HeaderProps) {
   // following the redirect on the client.
   const location = useLocation();
   const returnTo = location.pathname + location.search;
-  const visibleTabs = tabs.filter(
-    (tab) => access[tab.key] && ((tab.key !== "dns" && tab.key !== "settings") || configAvailable),
-  );
+  const visibleTabs = tabs
+    .filter((tab) => tab.visible)
+    .map((tab) => ({
+      ...tab,
+      active: tab.paths.some((path) => matchPath(path, location.pathname)),
+    }));
 
   return (
     <header className={cn("sticky top-0 z-20 bg-surface text-fg", "border-b border-line")}>
@@ -81,20 +99,19 @@ export default function Header({ user, access, configAvailable }: HeaderProps) {
         {showTabs && (
           <nav className="hidden h-full min-w-0 gap-x-0.5 overflow-x-auto text-[13px] font-medium md:flex">
             {visibleTabs.map((tab) => (
-              <NavLink
+              <RouterLink
                 key={tab.to}
-                className={({ isActive }) =>
-                  cn(
-                    "flex h-full items-center px-2.5 text-nowrap",
-                    "focus-ring hover:text-fg",
-                    isActive ? "text-fg shadow-[inset_0_-2px_0_var(--color-accent)]" : "text-muted",
-                  )
-                }
+                aria-current={tab.active ? "page" : undefined}
+                className={cn(
+                  "flex h-full items-center px-2.5 text-nowrap",
+                  "focus-ring hover:text-fg",
+                  tab.active ? "text-fg shadow-[inset_0_-2px_0_var(--color-accent)]" : "text-muted",
+                )}
                 prefetch="intent"
                 to={tab.to}
               >
                 {tab.label}
-              </NavLink>
+              </RouterLink>
             ))}
           </nav>
         )}
@@ -108,13 +125,7 @@ export default function Header({ user, access, configAvailable }: HeaderProps) {
               <MenuContent align="end">
                 {visibleTabs.map((tab) => (
                   <MenuItem key={tab.to} onClick={() => navigate(tab.to)}>
-                    <span
-                      className={cn(
-                        location.pathname.startsWith(tab.to) && "text-accent font-medium",
-                      )}
-                    >
-                      {tab.label}
-                    </span>
+                    <span className={cn(tab.active && "text-accent font-medium")}>{tab.label}</span>
                   </MenuItem>
                 ))}
               </MenuContent>
