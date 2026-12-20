@@ -14,6 +14,7 @@ export interface BrowserSshSession {
   // Typed into the terminal once it connects.
   input: string;
   command?: string;
+  jump?: Parameters<IPN["ssh"]>[2]["jump"];
   timeoutMs?: number;
 }
 

@@ -22,6 +22,8 @@ function createSSHTransport(
   onConnected: () => void,
   onDisconnected: () => void,
   onOutput: (output: string) => void,
+  jump: GhosttyProps["jump"],
+  onProgress: (message: string) => void,
 ): PtyTransport {
   let session: IPNSSHSession | null = null;
   let writeInput: ((data: string) => void) | null = null;
@@ -44,7 +46,8 @@ function createSSHTransport(
         cols: options.cols ?? 80,
         termType: "xterm-256color",
         timeoutSeconds: 30,
-        onConnectionProgress: () => {},
+        jump,
+        onConnectionProgress: onProgress,
         onConnected: () => {
           options.callbacks.onConnect?.();
           onConnected();
@@ -81,6 +84,8 @@ function createSSHTransport(
 }
 
 interface GhosttyProps {
+  jump?: Parameters<IPN["ssh"]>[2]["jump"];
+  onProgress: (message: string) => void;
   ipn: IPN;
   ipAddress: string;
   username: string;
@@ -96,6 +101,8 @@ export default function Ghostty({
   onConnected,
   onDisconnected,
   onOutput,
+  jump,
+  onProgress,
 }: GhosttyProps) {
   const divRef = useRef<HTMLDivElement>(null);
   const fontBase = useHref("/fonts");
@@ -110,6 +117,8 @@ export default function Ghostty({
       onConnected,
       onDisconnected,
       onOutput,
+      jump,
+      onProgress,
     );
     const restty = new Restty({
       root: divRef.current,
@@ -165,7 +174,7 @@ export default function Ghostty({
     return () => {
       restty.destroy();
     };
-  }, [ipn, ipAddress, username, onConnected, onDisconnected, onOutput, fontBase]);
+  }, [ipn, ipAddress, username, onConnected, onDisconnected, onOutput, fontBase, jump, onProgress]);
 
   return <div className="min-h-0 min-w-0 flex-1 overflow-hidden bg-black" ref={divRef} />;
 }

@@ -16,6 +16,7 @@ import {
   requestApiContext,
 } from "~/server/context";
 import { autoLink } from "~/server/web/link";
+import { Capabilities } from "~/server/web/roles";
 import { useTranslation } from "~/utils/i18n";
 
 import type { Route } from "./+types/page";
@@ -65,6 +66,27 @@ export async function loader({ request, params, context, url }: Route.LoaderArgs
     throw data(sshErrors.manage_required, 403);
   }
 
+  const canJump =
+    !configureRelay && context.get(authContext).can(principal, Capabilities.read_machines);
+  const jumpId = url.searchParams.get("jump");
+  const jumpUser = url.searchParams.get("jumpUser")?.trim();
+  const candidates =
+    canJump && (!username || jumpId)
+      ? nodes.filter((peer) => peer.id !== node.id && peer.online && peer.ipAddresses[0])
+      : [];
+  const peer = candidates.find((candidate) => candidate.id === jumpId);
+  if (jumpId !== null || url.searchParams.has("jumpUser")) {
+    if (
+      !peer ||
+      !username ||
+      !jumpUser ||
+      url.searchParams.getAll("jump").length !== 1 ||
+      url.searchParams.getAll("jumpUser").length !== 1
+    ) {
+      throw data(sshErrors.invalid_jump, 400);
+    }
+  }
+
   if (!node.online) {
     return {
       hostname,
@@ -76,11 +98,37 @@ export async function loader({ request, params, context, url }: Route.LoaderArgs
     };
   }
 
+  // The forwarding node chooses where to send the channel. Pin the second
+  // server to keys reported independently through the Headplane agent.
+  const checkHosts = peer ? [peer] : candidates;
+  const stats =
+    !username || peer
+      ? await agents.value
+          .lookup([node.nodeKey, ...checkHosts.map((n) => n.nodeKey)])
+          .catch(() => undefined)
+      : undefined;
+  const targetHostKeys = stats?.[node.nodeKey]?.sshHostKeys ?? [];
+  if (peer && !targetHostKeys.length) throw data(sshErrors.jump_keys, 409);
+  if (peer && !stats?.[peer.nodeKey]?.sshHostKeys?.length) throw data(sshErrors.invalid_jump, 409);
+  const jump =
+    peer && jumpUser
+      ? {
+          hostname: peer.givenName,
+          ipAddress: peer.ipAddresses[0],
+          username: jumpUser,
+          targetHostKeys,
+        }
+      : undefined;
+
   if (!username) {
-    // Agent data can lag behind a newly enabled SSH service. Keep the prompt usable.
-    const stats = await agents.value.lookup([node.nodeKey]).catch(() => undefined);
     return {
-      sshReported: Boolean(stats?.[node.nodeKey]?.sshHostKeys?.length),
+      jumpHosts: canJump
+        ? candidates
+            .filter((n) => stats?.[n.nodeKey]?.sshHostKeys?.length)
+            .map((n) => ({ id: n.id, hostname: n.givenName, ipAddress: n.ipAddresses[0] }))
+            .sort((a, b) => a.hostname.localeCompare(b.hostname))
+        : undefined,
+      sshReported: Boolean(targetHostKeys.length),
       hostname,
       username: undefined,
       configureRelay,
@@ -120,6 +168,7 @@ export async function loader({ request, params, context, url }: Route.LoaderArgs
     configureRelay,
     offline: false,
     node: {
+      jump,
       ipAddress: node.ipAddresses[0],
       controlURL,
       preAuthKey: preAuthKey.key,
@@ -181,6 +230,7 @@ export default function Page({ loaderData }: Route.ComponentProps) {
           hostname={hostname}
           configureRelay={configureRelay}
           sshReported={loaderData.sshReported ?? false}
+          jumpHosts={loaderData.jumpHosts}
         />
       </>
     );
@@ -245,9 +295,17 @@ function SSHConsole({
   hostname: string;
   username: string;
   wasmUrl: string;
-  node: { ipAddress: string; controlURL: string; preAuthKey: string; ephemeralHostname: string };
+  node: NonNullable<Route.ComponentProps["loaderData"]["node"]>;
 }) {
   const { t } = useTranslation();
+  const { jump } = node;
+  const [forwarding, setForwarding] = useState(false);
+  const onProgress = useCallback((message: string) => {
+    if (message === "Forwarding to target…") {
+      setForwarding(true);
+      setAuthUrl(undefined);
+    }
+  }, []);
   const [ipn, setIpn] = useState<IPN | null>(null);
   const [connection, setConnection] = useState<"connecting" | "connected" | "closed">("connecting");
   const [hasOutput, setHasOutput] = useState(false);
@@ -327,6 +385,8 @@ function SSHConsole({
     );
   }
 
+  if (jump && ipn && !ipn.supportsSSHJump) return <SSHError {...sshErrors.jump_module} />;
+
   if (configureRelay && ipn) {
     return (
       <RelaySettings ipn={ipn} hostname={hostname} username={username} ipAddress={node.ipAddress} />
@@ -337,7 +397,12 @@ function SSHConsole({
     <div className="fixed inset-0 flex flex-col bg-black">
       {!configureRelay && (
         <header className="bg-surface text-fg flex flex-wrap items-center gap-3 px-4 py-2 text-sm">
-          <span className="min-w-0 flex-1 truncate font-mono" dir="ltr">
+          <span className="min-w-0 basis-full font-mono wrap-anywhere sm:flex-1" dir="ltr">
+            {jump && (
+              <>
+                {jump.username}@{jump.hostname} →{" "}
+              </>
+            )}
             {username}@{hostname}
           </span>
           <span className="text-muted" role="status">
@@ -351,13 +416,15 @@ function SSHConsole({
             <Button onClick={() => window.location.reload()}>{t("Reconnect", "重新连接")}</Button>
           )}
           <Button onClick={() => window.location.replace(window.location.pathname)}>
-            {connection === "closed" ? t("Change user", "切换用户") : t("Disconnect", "断开连接")}
+            {connection === "closed"
+              ? t("Connection settings", "连接设置")
+              : t("Disconnect", "断开连接")}
           </Button>
         </header>
       )}
       {authUrl && connection === "connecting" && (
         <Callout className="m-4" title={t("Sign in to continue", "登录以继续")} variant="warning">
-          {hostname}{" "}
+          {jump && !forwarding ? jump.hostname : hostname}{" "}
           {t(
             "needs you to sign in again before it opens the session.",
             "需要你重新登录后才能打开会话。",
@@ -371,7 +438,11 @@ function SSHConsole({
         <div className="pointer-events-none absolute inset-0 z-50 flex items-center justify-center">
           <div className="flex flex-col items-center gap-3">
             <Loader2 className="text-faint size-8 animate-spin" />
-            <p className="text-muted text-sm">{status}</p>
+            <p className="text-sm text-white">
+              {jump && ipn && !forwarding
+                ? t(`Connecting to jump host ${jump.hostname}…`, `正在连接跳板机 ${jump.hostname}…`)
+                : status}
+            </p>
           </div>
         </div>
       )}
@@ -381,6 +452,8 @@ function SSHConsole({
           ipn={ipn}
           username={username}
           ipAddress={node.ipAddress}
+          jump={jump}
+          onProgress={onProgress}
           onConnected={showTerminal}
           onDisconnected={onDisconnected}
           onOutput={onOutput}

@@ -211,6 +211,7 @@ func newIPN(jsConfig js.Value) map[string]any {
 			return nil
 		}),
 		"supportsSSHExec": true,
+		"supportsSSHJump": true,
 		"ssh": js.FuncOf(func(this js.Value, args []js.Value) any {
 			if len(args) != 3 {
 				log.Printf("Usage: ssh(hostname, userName, termConfig)")
@@ -429,8 +430,13 @@ func (s *jsSSHSession) Run() {
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeoutSeconds*float64(time.Second)))
 	defer cancel()
-	reportProgress(fmt.Sprintf("Connecting to %s…", strings.Split(s.host, ".")[0]))
-	c, err := s.jsIPN.dialer.UserDial(ctx, "tcp", net.JoinHostPort(s.host, "22"))
+	firstHost := s.host
+	jump := s.termConfig.Get("jump")
+	if !jump.IsUndefined() && !jump.IsNull() {
+		firstHost = jump.Get("ipAddress").String()
+	}
+	reportProgress(fmt.Sprintf("Connecting to %s…", firstHost))
+	c, err := s.jsIPN.dialer.UserDial(ctx, "tcp", net.JoinHostPort(firstHost, "22"))
 	if err != nil {
 		writeError("Dial", err)
 		return
@@ -457,8 +463,42 @@ func (s *jsSSHSession) Run() {
 		User: s.username,
 	}
 
+	var target net.Conn = c
+	if !jump.IsUndefined() && !jump.IsNull() {
+		// The outer client opens only a direct-tcpip channel. Keep the PTY,
+		// terminal input and target authentication inside the inner session.
+		outer := *config
+		outer.User = jump.Get("username").String()
+		conn, channels, requests, err := ssh.NewClientConn(c, firstHost, &outer)
+		if err != nil {
+			writeError("SSH jump", err)
+			return
+		}
+		proxy := ssh.NewClient(conn, channels, requests)
+		defer proxy.Close()
+		reportProgress("Forwarding to target…")
+		// Forwarded SSH channels do not implement deadlines. Bound the
+		// channel open and inner handshake on the underlying TCP socket.
+		c.SetDeadline(time.Now().Add(time.Duration(timeoutSeconds * float64(time.Second))))
+		target, err = proxy.Dial("tcp", net.JoinHostPort(s.host, "22"))
+		if err != nil {
+			writeError("SSH jump forwarding", err)
+			return
+		}
+		defer target.Close()
+		keys := jump.Get("targetHostKeys")
+		config.HostKeyCallback = func(_ string, _ net.Addr, key ssh.PublicKey) error {
+			for i := 0; i < keys.Length(); i++ {
+				trusted, _, _, _, err := ssh.ParseAuthorizedKey([]byte(keys.Index(i).String()))
+				if err == nil && bytes.Equal(key.Marshal(), trusted.Marshal()) {
+					return nil
+				}
+			}
+			return fmt.Errorf("target SSH host key mismatch for %s", s.host)
+		}
+	}
 	reportProgress("Starting SSH client…")
-	sshConn, chans, reqs, err := ssh.NewClientConn(c, s.host, config)
+	sshConn, chans, reqs, err := ssh.NewClientConn(target, s.host, config)
 	if err != nil {
 		writeError("SSH Connection", err)
 		return

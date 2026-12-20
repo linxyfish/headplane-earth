@@ -11,6 +11,7 @@ interface Options {
   user: string;
   input: string;
   command?: string;
+  jump?: Parameters<IPN["ssh"]>[2]["jump"];
   timeoutMs: number;
 }
 
@@ -88,6 +89,7 @@ function startSsh() {
 
   ipn.ssh(options.host, options.user, {
     command: options.command,
+    jump: options.jump,
     onExit: (code) => {
       exitCode = code;
     },

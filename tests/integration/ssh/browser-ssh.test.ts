@@ -40,6 +40,7 @@ for (const version of testedVersions()) {
           integration: {
             agent: {
               enabled: true,
+              cache_ttl: 1000,
               executable_path: inject("sshAgentPath"),
               work_dir: await tempDir(),
             },
@@ -77,6 +78,7 @@ for (const version of testedVersions()) {
         authKey: node.preAuthKey,
         hostname: node.ephemeralHostname,
         host: node.ipAddress,
+        jump: node.jump,
         user,
         input: COMMAND,
       };
@@ -140,6 +142,74 @@ for (const version of testedVersions()) {
       expect((await prefs()).RelayServerPort).toBeUndefined();
       expect((await prefs()).RelayServerStaticEndpoints).toBeUndefined();
       expect((await execute("exit 17")).exitCode).toBe(17);
+    });
+
+    test("rejects invalid jump requests before issuing a key", async () => {
+      const target = await tailnet.node({ name: "guard-jump", user: "alice@", ssh: true });
+      const before = await tailnet.api.preAuthKeys.listAll!();
+      for (const suffix of [
+        "jump=missing&jumpUser=root",
+        "jump=" + target.id + "&jumpUser=root",
+        "jumpUser=root",
+        "jump=",
+        "jump=missing&jumpUser=root&configure=relay",
+      ]) {
+        const result = await app.call(loader, "/ssh/guard-jump", {
+          as: cookie,
+          params: { id: "guard-jump" },
+          search: "?user=root&" + suffix,
+        });
+        expect(statusOf(result)).toBe(400);
+      }
+      expect(await tailnet.api.preAuthKeys.listAll!()).toHaveLength(before.length);
+    });
+
+    test("forwards only through the selected SSH host and pins the target key", async () => {
+      const jump = await tailnet.node({ name: "jump", user: "alice@", ssh: true, kernelTun: true });
+      const target = await tailnet.node({ name: "destination", user: "alice@", ssh: true });
+      await waitFor("agent to report both SSH hosts", async () => {
+        const prompt = await app.call(loader, "/ssh/destination", {
+          as: cookie,
+          params: { id: "destination" },
+        });
+        expect(prompt).toMatchObject({
+          sshReported: true,
+          jumpHosts: expect.arrayContaining([expect.objectContaining({ id: jump.id })]),
+        });
+        expect(prompt).not.toMatchObject({
+          jumpHosts: expect.arrayContaining([expect.objectContaining({ id: target.id })]),
+        });
+      });
+      const unavailable = await tailnet.node({ name: "without-ssh", user: "alice@" });
+      const before = await tailnet.api.preAuthKeys.listAll!();
+      const request = await app.call(loader, "/ssh/destination", {
+        as: cookie,
+        params: { id: "destination" },
+        search: "?user=root&jump=" + unavailable.id + "&jumpUser=root",
+      });
+      expect(statusOf(request)).toBe(409);
+      expect(await tailnet.api.preAuthKeys.listAll!()).toHaveLength(before.length);
+      const via = (user: string) =>
+        sessionFor("destination", "root", cookie, "&jump=" + jump.id + "&jumpUser=" + user);
+      const session = await via("root");
+      expect(session.jump?.hostname).toBe("jump");
+      const result = await browser.ssh({
+        ...session,
+        input: 'hostname\necho "$SSH_CLIENT"\n' + COMMAND,
+      });
+      expect(result.output, JSON.stringify(result.events)).toContain("hp-42");
+      expect(result.output).toContain("destination");
+      expect(result.output).toContain(session.jump!.ipAddress);
+      const mismatch = await via("root");
+      mismatch.jump!.targetHostKeys = ["invalid"];
+      const rejected = await browser.ssh(mismatch);
+      expect(rejected.events).toContainEqual(
+        expect.stringContaining("target SSH host key mismatch"),
+      );
+      expect(rejected.output).not.toContain("hp-42");
+      const denied = await browser.ssh(await via("nobody"));
+      expect(denied.events).toContainEqual(expect.stringContaining("SSH jump Error"));
+      expect(denied.output).not.toContain("hp-42");
     });
 
     test("a session runs commands on the machine", async () => {

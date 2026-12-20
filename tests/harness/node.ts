@@ -15,6 +15,7 @@ export interface NodeOptions {
   exitNode?: boolean;
   tailscaleVersion?: string;
   forceDerp?: boolean;
+  kernelTun?: boolean;
 }
 
 // The tailnet a node joins.
@@ -48,19 +49,32 @@ function upArgs(target: Target, options: NodeOptions, authKey?: string) {
   return args;
 }
 
+// A forwarding SSH server dials from the OS network namespace.
+class KernelTunNode extends tc.GenericContainer {
+  constructor(image: string) {
+    super(image);
+    this.withAddedCapabilities("NET_ADMIN");
+    this.hostConfig.Devices = [
+      { PathOnHost: "/dev/net/tun", PathInContainer: "/dev/net/tun", CgroupPermissions: "rw" },
+    ];
+  }
+}
+
 async function startDaemon(target: Target, options: NodeOptions) {
   const image = options.tailscaleVersion
     ? `tailscale/tailscale:v${options.tailscaleVersion}`
     : TAILSCALE_IMAGE;
 
-  const container = await new tc.GenericContainer(image)
+  const container = await (
+    options.kernelTun ? new KernelTunNode(image) : new tc.GenericContainer(image)
+  )
     .withNetwork(target.network)
     .withName(`hp-harness-${target.id}-${options.name}`)
     .withHostname(options.name)
     .withLabels({ [`${HARNESS_LABEL}.node`]: target.id })
     .withEntrypoint(["tailscaled"])
     .withCommand([
-      "--tun=userspace-networking",
+      options.kernelTun ? "--tun=tailscale0" : "--tun=userspace-networking",
       "--statedir=/var/lib/tailscale",
       `--socket=${SOCKET}`,
     ])

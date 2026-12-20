@@ -54,6 +54,30 @@ machine with Tailscale SSH.
    Headscale identity and inherits all its network access. Use SSO for
    individual attribution.
 
+## Jump host
+
+1. Open the destination's **SSH terminal** and enter the destination Linux username.
+2. Select an online **Jump host**. Leave its username blank to use the same
+   account name on both machines, or enter a separate Linux account.
+3. Check the displayed path and connect. Complete any SSH sign-in checks for
+   each hop. Reconnect keeps the selected path. Disconnect to choose a new one.
+
+Automatic connections keep the usual Tailscale path. A jump host only affects
+this terminal session. The browser opens a TCP forwarding channel through the
+jump host and runs a second SSH handshake inside it. No shell runs on the jump
+host. The destination sees the jump host's Tailscale identity. Grant that
+identity only the access needed by users who can forward through it.
+
+- Enable Tailscale SSH on both machines. Allow TCP 22 and SSH login from the
+  browser identity to the jump host and from the jump host to the destination.
+  The jump host must allow local TCP forwarding and its OS must be able to
+  reach the destination's Tailscale IP on port 22.
+- Wait for the Agent to see both machines and sync their SSH host keys. A stale
+  or missing destination key blocks the jump connection. Check key changes
+  before retrying. A failed jump never falls back to an automatic connection.
+- For native builds, run `./build.sh --wasm` before `pnpm build` and deploy the
+  web app and matching WASM assets together. Reload any open terminal pages.
+
 ## Peer Relay
 
 From **Machines → Manage → Push Peer Relay settings via SSH**, choose an

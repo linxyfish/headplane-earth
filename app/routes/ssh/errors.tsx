@@ -5,6 +5,21 @@ import Shell from "~/routes/auth/login/shell";
 import { useTranslation } from "~/utils/i18n";
 
 export const sshErrors = {
+  invalid_jump: {
+    title: "Jump host unavailable",
+    message: "Choose another online jump host and enter its Linux username.",
+    anchor: "#jump-host",
+  },
+  jump_keys: {
+    title: "Target host keys unavailable",
+    message: "Check Tailscale SSH on the destination and wait for the agent to sync its host keys.",
+    anchor: "#jump-host",
+  },
+  jump_module: {
+    title: "Update the Browser SSH module",
+    message: "Rebuild the SSH module with the web app and refresh the page to use a jump host.",
+    anchor: "#jump-host",
+  },
   wasm_missing: {
     title: "Browser SSH isn't available",
     message: "This build of Headplane doesn't include browser SSH.",
@@ -72,6 +87,9 @@ export function isSSHError(error: unknown): error is SSHErrorProps {
 export const SSH_DOCS_URL = "https://headplane.net/features/ssh";
 
 const sshTitles: Record<string, string> = {
+  [sshErrors.invalid_jump.title]: "跳板节点不可用",
+  [sshErrors.jump_keys.title]: "未获取到目标主机公钥",
+  [sshErrors.jump_module.title]: "请更新浏览器 SSH 模块",
   "Browser SSH isn't available": "浏览器 SSH 不可用",
   "Browser SSH needs the agent": "浏览器 SSH 需要启用 Agent",
   [sshErrors.manage_required.title]: "需要设备管理权限",
@@ -82,6 +100,11 @@ const sshTitles: Record<string, string> = {
 };
 
 const sshMessages: Record<string, string> = {
+  [sshErrors.invalid_jump.message]:
+    "请返回连接页面，重新选择在线跳板节点并输入该节点的 Linux 用户名。",
+  [sshErrors.jump_keys.message]:
+    "请检查目标机是否已启用 Tailscale SSH，等待 Agent 同步主机公钥后再试。",
+  [sshErrors.jump_module.message]: "请重新构建配套的网页和 SSH 模块，刷新后再使用跳板连接。",
   "This build of Headplane doesn't include browser SSH.":
     "当前构建的 Headplane 未包含浏览器 SSH 模块。",
   "Turn on the Headplane agent to use browser SSH.":

@@ -1,6 +1,8 @@
+import { useState } from "react";
 import { Form } from "react-router";
 
 import Button from "~/components/button";
+import { controlClass } from "~/components/field";
 import Input from "~/components/input";
 import Link from "~/components/link";
 import Shell from "~/routes/auth/login/shell";
@@ -12,9 +14,17 @@ interface UserPromptProps {
   hostname: string;
   configureRelay: boolean;
   sshReported: boolean;
+  jumpHosts?: { id: string; hostname: string; ipAddress: string }[];
 }
 
-export default function UserPrompt({ hostname, configureRelay, sshReported }: UserPromptProps) {
+export default function UserPrompt({
+  hostname,
+  configureRelay,
+  sshReported,
+  jumpHosts,
+}: UserPromptProps) {
+  const [jumpId, setJumpId] = useState("");
+  const jump = jumpHosts?.find((host) => host.id === jumpId);
   const { t } = useTranslation();
   return (
     <Shell
@@ -60,21 +70,89 @@ export default function UserPrompt({ hostname, configureRelay, sshReported }: Us
           // revalidation is disabled for this route.
           e.preventDefault();
           const url = new URL(window.location.href);
-          url.searchParams.set("user", username.toString());
+          const user = username.toString().trim();
+          if (!user) return;
+          url.searchParams.set("user", user);
+          if (jump) {
+            url.searchParams.set("jump", jump.id);
+            url.searchParams.set("jumpUser", formData.get("jumpUser")?.toString().trim() || user);
+          }
           window.location.assign(url.toString());
         }}
       >
         <Input
           autoComplete="off"
-          label={t("Linux username", "服务器用户名")}
+          label={
+            configureRelay
+              ? t("Linux username", "服务器用户名")
+              : t("Target username", "目标机用户名")
+          }
           placeholder="ubuntu"
           autoCapitalize="none"
           autoCorrect="off"
           name="user"
+          pattern=".*\S.*"
           required
           spellCheck={false}
         />
-        <Button className="w-full" type="submit" variant="primary">
+        {!configureRelay && jumpHosts && (
+          <>
+            <label className="flex min-w-0 flex-col gap-1.5 text-sm font-medium">
+              {t("Jump host", "跳板节点")}
+              <select
+                className={`${controlClass} min-h-11 px-2.5 font-normal`}
+                value={jumpId}
+                disabled={!sshReported || !jumpHosts.length}
+                onChange={(event) => setJumpId(event.currentTarget.value)}
+              >
+                <option value="">{t("Automatic · No jump host", "自动连接（不使用跳板）")}</option>
+                {jumpHosts.map((host) => (
+                  <option key={host.id} value={host.id}>
+                    {host.hostname} · {host.ipAddress}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {(!sshReported || !jumpHosts.length) && (
+              <p className="text-muted text-sm">
+                {!sshReported
+                  ? t(
+                      "Jump connections require the target's SSH host keys. Wait for the agent to sync.",
+                      "跳板连接需要目标主机公钥，请等待 Agent 同步。",
+                    )
+                  : t(
+                      "No other online machines report Tailscale SSH.",
+                      "暂无其他已上报 Tailscale SSH 的在线节点。",
+                    )}
+              </p>
+            )}
+            {jump && (
+              <>
+                <Input
+                  label={t("Jump host username", "跳板机用户名")}
+                  name="jumpUser"
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  placeholder={t("Same as target username", "留空使用目标机用户名")}
+                />
+                <div className="bg-subtle rounded-lg p-3 text-sm" aria-live="polite">
+                  <p className="font-medium wrap-anywhere" dir="ltr">
+                    {t("Browser", "浏览器")} → {jump.hostname} → {hostname}
+                  </p>
+                  <p className="text-muted mt-1">
+                    {t(
+                      "The target checks the jump host’s Tailscale identity. Both connections need SSH access.",
+                      "目标机会校验跳板节点的 Tailscale 身份。两段连接都需要 SSH 授权。",
+                    )}
+                  </p>
+                </div>
+              </>
+            )}
+          </>
+        )}
+        <Button className="min-h-11 w-full" type="submit" variant="primary">
           {configureRelay
             ? t("Configure Peer Relay", "配置 Peer Relay")
             : t("Connect to terminal", "连接终端")}
