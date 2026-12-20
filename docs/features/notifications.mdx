@@ -1,0 +1,104 @@
+---
+title: Notifications
+description: Configure Bark, bank and Telegram destinations, test delivery, and manage plain-text notification templates.
+---
+
+# Notifications
+
+The **Notifications** page lives under **Settings**. Choose one of the following destinations.
+
+- **Bark (iOS)** sends notifications through the public Bark server at `api.day.app`. Enter a device key or paste a push URL into the password field.
+- **TG** sends a plain-text message through the Telegram Bot API. Enter the bot token and the target Chat ID.
+- **bank** sends a JSON `POST` request to the Webhook URL entered in the page. The bank-side request contract is deployment-specific, so confirm the URL, authentication token and accepted fields with that service before enabling it.
+
+Only users with the `configure_iam` permission can view or change notification settings. Credentials are encrypted with the Headplane `server.cookie_secret` before they are stored in the persistent Headplane database. The page indicates whether a credential is stored. Leave the credential field blank when editing a destination to keep the current value.
+
+## Configure Bark on iPhone
+
+1. Select **Bark (iOS)**. Paste the HTTPS address from the Bark app into **Bark device key or push URL**. Copy only the URL, without the curl command or surrounding quotes. Keep the URL private.
+2. Check the imported group and history TTL. For example, `https://api.day.app/EXAMPLE_KEY/title/body?group=example&ttl=600` selects the group `example` and a ten-minute lifetime for archived notifications. A TTL only applies when the app saves the message. Leave either field blank to omit it. Changing these two fields preserves subscriptions.
+3. Save the destination and test delivery. Use the template editor to set the title and body. Select **Bark** as the preview channel to render `{{provider}}` as `bark`.
+
+Headplane extracts only the device key, group and TTL. It uses the [Bark JSON API](https://bark.day.app/#/tutorial) at `https://api.day.app/push` to keep the key and message out of the request URL. A successful response requires both HTTP success and Bark code 200. Self-hosted Bark servers and additional URL options are not supported by this channel. See the [Bark parameter reference](https://bark.day.app/#/params) for history retention.
+
+## Test a destination first
+
+1. Add or edit a destination.
+2. Save the destination.
+3. Choose a template in the destination row.
+4. Select **Send test message**.
+5. Confirm that the message arrived. The test checks the destination and leaves automatic delivery off until events are selected.
+6. Under **Automatic notifications for all machines**, choose an enabled template for each desired event. Leave the others set to **Do not send**. Select **Save subscriptions**.
+
+Only enabled destinations with a successful test and a matching, enabled template receive automatic messages. Changing the channel, recipient, URL or credential clears the test result and subscriptions. Test again and save the selections again.
+
+A test message uses sample values and does not read a real machine or user record. Sending a test message is an external side effect, so use a dedicated test chat or bank endpoint first.
+
+## Templates
+
+Templates are plain text. Each template has a name, an event identifier, a title and a body. Starter templates for testing, offline, recovery and connection path changes are created automatically and can be edited in place.
+
+The background monitor uses these event identifiers.
+
+- `machine.offline` fires when a non-expired machine changes from online to offline.
+- `machine.online` fires when a machine changes from offline to online.
+- `connection.changed` fires when automatic peer probing reports a different path such as `direct`, `derp` or `peer`.
+
+Set `headscale.api_key` in the Headplane configuration for all automatic events. For path changes, also enable `headscale.auto_probe: true` and use a Headscale server with peer ping support. Restart Headplane after changing its configuration. The monitor polls every five seconds. Scheduled probes run in batches every 30 seconds. The first known status or path sets a baseline. Reverse probes count as the same pair, and unknown paths are ignored.
+
+### Customize a message
+
+Select **New template**, enter a name and select an event. The editor fills in the matching example until the text is customized. Select **Use event example** to replace the title and message after confirmation. Review the sample preview, enable the template and select **Save template**. Bind the new template on each tested destination as described above. Editing the text of a bound template updates future messages for every destination using it. Unbind it before changing the event or deleting it.
+
+Use the first line of each example as the title and the remaining lines as the message. Use real line breaks. The legacy `machine.status` and `test` templates are for manual tests only.
+
+**Offline** (`machine.offline`)
+
+```text
+设备离线：{{machine}}
+地址：{{machine_ip}}
+状态：{{previous_status}} → {{current_status}}
+时间：{{time}}
+```
+
+**Back online** (`machine.online`)
+
+```text
+设备恢复在线：{{machine}}
+地址：{{machine_ip}}
+状态：{{previous_status}} → {{current_status}}
+时间：{{time}}
+```
+
+**Connection changed** (`connection.changed`)
+
+```text
+连接方式变化：{{machine}} → {{target_machine}}
+地址：{{machine_ip}} → {{target_ip}}
+路径：{{previous_path}} → {{current_path}}
+时间：{{time}}
+```
+
+Supported variables are replaced when a message is rendered.
+
+| Variable | Meaning |
+| --- | --- |
+| `{{event}}` | Event identifier |
+| `{{status}}` | Event status |
+| `{{message}}` | Event detail |
+| `{{time}}` | Message time in Asia/Shanghai |
+| `{{provider}}` | `bark`, `bank` or `tg` |
+| `{{machine}}` | Machine name when an event supplies one |
+| `{{machine_ip}}` | Machine address when an event supplies one |
+| `{{headscale_url}}` | Headscale URL configured for Headplane |
+| `{{previous_status}}` | Status before a machine status event |
+| `{{current_status}}` | Status after a machine status event |
+| `{{previous_path}}` | Connection path before a path change |
+| `{{current_path}}` | Connection path after a path change |
+| `{{path}}` | Current connection path |
+| `{{target_machine}}` | Peer machine in a path-change event |
+| `{{target_ip}}` | Peer machine address in a path-change event |
+
+Unknown variables and variables belonging to another automatic event are rejected when saving. Keep sensitive values out of templates because template content is stored as plain text and may be delivered to more than one destination.
+
+Delivery failures are logged. The queue continues with the next message. Failed messages are not replayed.

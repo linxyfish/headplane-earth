@@ -40,6 +40,7 @@ export default [
       route("/settings/auth-keys", "routes/settings/auth-keys/overview.tsx"),
       route("/settings/restrictions", "routes/settings/restrictions/overview.tsx"),
       route("/settings/agent", "routes/settings/agent.tsx"),
+      route("/settings/notifications", "routes/settings/notifications/overview.tsx"),
     ]),
   ]),
 ];

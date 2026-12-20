@@ -3,16 +3,19 @@ import { NavLink, Outlet, useRouteLoaderData } from "react-router";
 import PageHeader from "~/components/page-header";
 import type { loader as appLoader } from "~/layout/app";
 import { authContext, headscaleConfigContext } from "~/server/context";
+import { Capabilities } from "~/server/web/roles";
 import cn from "~/utils/cn";
 import { useTranslation } from "~/utils/i18n";
 
 import type { Route } from "./+types/layout";
 
 export async function loader({ request, context }: Route.LoaderArgs) {
-  await context.get(authContext).require(request);
+  const auth = context.get(authContext);
+  const principal = await auth.require(request);
   const headscaleConfig = context.get(headscaleConfigContext);
 
   return {
+    notifications: auth.can(principal, Capabilities.configure_iam),
     hasRestrictions: headscaleConfig.writable() && headscaleConfig.hasOIDCConfig(),
   };
 }
@@ -27,6 +30,9 @@ export default function Layout({ loaderData }: Route.ComponentProps) {
       ? [{ to: "/settings/restrictions", label: t("Sign-in restrictions", "登录限制") }]
       : []),
     { to: "/settings/agent", label: t("Agent", "Agent") },
+    ...(loaderData.notifications
+      ? [{ to: "/settings/notifications", label: t("Notifications", "通知") }]
+      : []),
   ];
 
   return (

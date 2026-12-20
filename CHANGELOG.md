@@ -7,6 +7,9 @@
 
 ## Changes
 
+- Send iPhone alerts through Bark. Paste an api.day.app push URL to import its device key, group and history lifetime, then preview and test an event template.
+- Configure bank and Telegram notification destinations in Settings, send a test message, and manage reusable plain-text templates with validated variables.
+- Subscribe tested destinations to offline, recovery and connection path changes. Preview event examples and see which destinations use each template.
 - Find users under Settings and DERP management under Machines. Choose Add machine → MikroTik RouterOS to prepare a node, a relay or both. Existing bookmarks still work.
 - Browser SSH can now connect through a selected Tailscale SSH jump host with a separate Linux username. The browser verifies the destination host key using the Agent. Rebuild the SSH module alongside the web app for native installations.
 - Open the SSH terminal directly from any machine row or its details. The login page explains how to enable Tailscale SSH when it has not been detected. The terminal shows the current user and host, with disconnect and reconnect controls.

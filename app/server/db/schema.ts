@@ -63,3 +63,44 @@ export const authSessions = sqliteTable("auth_sessions", {
 
 export type AuthSessionRecord = typeof authSessions.$inferSelect;
 export type AuthSessionInsert = typeof authSessions.$inferInsert;
+
+export type NotificationDestinationType = NotificationDestination["type"];
+
+export const notificationDestinations = sqliteTable("notification_destinations", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  type: text("type", { enum: ["bank", "tg", "bark"] }).notNull(),
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+  settings: text("settings", { mode: "json" })
+    .$type<{
+      endpoint?: string;
+      target?: string;
+      group?: string;
+      ttl?: number;
+      secret?: string;
+      tested?: boolean;
+      subscriptions?: Partial<
+        Record<import("~/utils/notification-templates").NotificationEvent, string>
+      >;
+    }>()
+    .notNull(),
+  createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+  updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
+});
+
+export type NotificationDestination = typeof notificationDestinations.$inferSelect;
+export type NotificationDestinationInsert = typeof notificationDestinations.$inferInsert;
+
+export const notificationTemplates = sqliteTable("notification_templates", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  event: text("event").notNull(),
+  title: text("title").notNull(),
+  body: text("body").notNull(),
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+  createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+  updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
+});
+
+export type NotificationTemplate = typeof notificationTemplates.$inferSelect;
+export type NotificationTemplateInsert = typeof notificationTemplates.$inferInsert;

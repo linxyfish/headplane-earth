@@ -20,6 +20,8 @@ import {
   usersResource,
 } from "./headscale/live-store";
 import { type AgentManager, createAgentManager } from "./hp-agent";
+import { createNotificationMonitor } from "./notifications/monitor";
+import { ensureNotificationTemplates } from "./notifications/notification";
 import { createOidcService, type OidcService } from "./oidc/provider";
 import { createAuthService, type Principal } from "./web/auth";
 import { createJwtAuthService, type JwtAuthService } from "./web/jwt-auth";
@@ -91,8 +93,9 @@ export async function createAppContext(config: HeadplaneConfig) {
     config.headscale.auto_probe === true,
     headscaleApiKey ? headscale.client(headscaleApiKey) : undefined,
   );
+  const probesResource = probeResource(probes);
   const hsLive = createLiveStore([
-    probeResource(probes),
+    probesResource,
     nodesResource,
     usersResource,
     derpResource,
@@ -116,6 +119,18 @@ export async function createAppContext(config: HeadplaneConfig) {
 
   disposers.push(() => probes.dispose());
 
+  ensureNotificationTemplates(db);
+  const notifications = headscaleApiKey
+    ? createNotificationMonitor({
+        db,
+        readNodes: headscale.client(headscaleApiKey).nodes.list,
+        probes: probes.snapshot,
+        encryptionSecret: config.server.cookie_secret,
+        headscaleUrl: config.headscale.public_url ?? config.headscale.url,
+      })
+    : undefined;
+  disposers.push(() => notifications?.dispose());
+
   async function apiForRequest(
     request: Request,
   ): Promise<{ principal: Principal; api: HeadscaleClient }> {
@@ -127,6 +142,7 @@ export async function createAppContext(config: HeadplaneConfig) {
   function startServices() {
     auth.start();
     probes.start();
+    notifications?.start();
   }
 
   async function dispose() {

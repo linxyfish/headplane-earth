@@ -9,6 +9,7 @@
     "agent",
     "derp",
     "mikrotik",
-    "ssh"
+    "ssh",
+    "notifications"
   ]
 }

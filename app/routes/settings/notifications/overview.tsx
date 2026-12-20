@@ -1,0 +1,651 @@
+import { asc } from "drizzle-orm";
+import { useState, useEffect } from "react";
+import { useFetcher } from "react-router";
+
+import Button from "~/components/button";
+import Callout from "~/components/callout";
+import { controlClass } from "~/components/field";
+import Input from "~/components/input";
+import PageHeader from "~/components/page-header";
+import { appConfigContext, authContext, dbContext, headscaleApiKeyContext } from "~/server/context";
+import { notificationDestinations, notificationTemplates } from "~/server/db/schema";
+import { Capabilities } from "~/server/web/roles";
+import cn from "~/utils/cn";
+import type { ActionResult } from "~/utils/form";
+import { useTranslation } from "~/utils/i18n";
+import {
+  automatic,
+  defaultNotificationTemplates,
+  events,
+  notificationTime,
+  parseBarkUrl,
+  notificationVariables,
+  renderNotificationTemplate,
+  sampleVariables,
+  validateNotificationTemplate,
+} from "~/utils/notification-templates";
+
+import type { Route } from "./+types/overview";
+import { notificationAction } from "./actions";
+
+export async function loader({ request, context }: Route.LoaderArgs) {
+  await context.get(authContext).requireCapability(request, Capabilities.configure_iam);
+  const db = context.get(dbContext);
+  const config = context.get(appConfigContext).headscale;
+  const destinations = db
+    .select()
+    .from(notificationDestinations)
+    .orderBy(asc(notificationDestinations.createdAt))
+    .all()
+    .map(({ id, type, name, enabled, settings }) => ({
+      id,
+      type,
+      name,
+      enabled,
+      endpoint: settings.endpoint,
+      target: settings.target,
+      group: settings.group,
+      ttl: settings.ttl,
+      hasSecret: !!settings.secret,
+      tested: !!settings.tested,
+      subscriptions: settings.subscriptions ?? {},
+    }));
+  const templates = db
+    .select()
+    .from(notificationTemplates)
+    .orderBy(asc(notificationTemplates.createdAt))
+    .all();
+  return {
+    destinations,
+    templates,
+    api: !!context.get(headscaleApiKeyContext),
+    probe: config.auto_probe === true,
+    time: notificationTime(),
+  };
+}
+export const action = notificationAction;
+type Data = Route.ComponentProps["loaderData"];
+type Destination = Data["destinations"][number];
+type Template = Data["templates"][number];
+const selectClass = cn(controlClass, "min-h-11 min-w-0 px-2");
+const field = "flex min-w-0 flex-col gap-1.5 text-sm font-medium";
+const check = "flex min-h-11 items-center gap-2 text-sm";
+function useEventLabel() {
+  const { t } = useTranslation();
+  const labels: Record<string, string> = {
+    "machine.offline": t("Machine offline", "设备离线"),
+    "machine.online": t("Back online", "设备恢复在线"),
+    "connection.changed": t("Connection changed", "连接方式变化"),
+    test: t("Test message", "测试消息"),
+  };
+  return (event: string) => labels[event] ?? event;
+}
+function Feedback({ result }: { result?: ActionResult }) {
+  if (!result) return null;
+  return (
+    <p
+      className={result.ok ? "text-accent text-sm" : "text-bad text-sm"}
+      role={result.ok ? "status" : "alert"}
+    >
+      {result.ok ? result.message : Object.values(result.errors).join(" · ")}
+    </p>
+  );
+}
+function Remove({ id, kind }: { id: string; kind: "template" | "destination" }) {
+  const { t } = useTranslation();
+  const remove = useFetcher<ActionResult>();
+  return (
+    <remove.Form
+      method="post"
+      onSubmit={(e) => {
+        if (!window.confirm(t("Delete this item?", "确定删除此项？"))) e.preventDefault();
+      }}
+    >
+      <input type="hidden" name="id" value={id} />
+      <Button
+        className="min-h-11"
+        pending={remove.state !== "idle"}
+        name="intent"
+        value={"delete_" + kind}
+        type="submit"
+        variant="ghost"
+      >
+        {t("Delete", "删除")}
+      </Button>
+      <Feedback result={remove.data} />
+    </remove.Form>
+  );
+}
+export default function Page({ loaderData: data }: Route.ComponentProps) {
+  const { t } = useTranslation();
+  const [choice, setChoice] = useState("default-machine-offline");
+  const selected = data.templates.find((item) => item.id === choice);
+  return (
+    <>
+      <PageHeader
+        isSubpage
+        title={t("Notifications", "通知")}
+        description={t(
+          "Save a destination, send a test, then choose a template for each event.",
+          "保存通知对象并发送测试消息。确认收到后，为每个事件选择模板。",
+        )}
+      />
+      {!data.api ? (
+        <Callout className="mb-5" variant="warning">
+          {t(
+            "Set headscale.api_key in Headplane for automatic notifications. Testing is still available.",
+            "自动通知需要在 Headplane 配置 headscale.api_key。仍可手动测试。",
+          )}
+        </Callout>
+      ) : !data.probe ? (
+        <Callout className="mb-5">
+          {t(
+            "For path changes, enable headscale.auto_probe on a server with peer ping support. Offline and recovery alerts work independently.",
+            "连接方式变化需要服务端支持节点间探测，并在 Headplane 开启 headscale.auto_probe。离线和恢复通知可独立使用。",
+          )}
+        </Callout>
+      ) : null}
+      <h3 className="mb-3 font-semibold">{t("Destinations", "通知对象")}</h3>
+      <div className="divide-line border-line divide-y border-y">
+        {data.destinations.map((dest) => (
+          <div className="space-y-4 py-5" key={dest.id}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="font-medium wrap-anywhere">
+                {dest.name} ·{" "}
+                {dest.type === "tg" ? "Telegram" : dest.type === "bark" ? "Bark" : "bank"}
+              </h4>
+              <span className="text-muted text-sm">
+                {!dest.enabled
+                  ? t("Paused", "已暂停")
+                  : dest.tested
+                    ? t("Test accepted", "测试已通过")
+                    : t("Test required", "待测试")}
+              </span>
+            </div>
+            <details>
+              <summary className="focus-ring text-muted cursor-pointer text-sm leading-10">
+                {t("Edit destination", "编辑通知对象")}
+              </summary>
+              <DestinationEditor destination={dest} />
+            </details>
+            <Delivery destination={dest} templates={data.templates} />
+          </div>
+        ))}
+        <details className="py-2" open={!data.destinations.length}>
+          <summary className="focus-ring cursor-pointer text-sm leading-11 font-medium">
+            {t("Add destination", "新增通知对象")}
+          </summary>
+          <DestinationEditor key={data.destinations.length} />
+        </details>
+      </div>
+      <div className="mt-8 flex flex-wrap items-center justify-between gap-3">
+        <h3 className="font-semibold">{t("Message templates", "消息模板")}</h3>
+        <Button className="min-h-11" onClick={() => setChoice("")}>
+          {t("New template", "新增模板")}
+        </Button>
+      </div>
+      <label className={cn(field, "my-4")}>
+        {t("Edit template", "选择模板")}
+        <select
+          className={selectClass}
+          value={selected?.id ?? ""}
+          onChange={(e) => setChoice(e.target.value)}
+        >
+          <option value="">{t("New template", "新模板")}</option>
+          {data.templates.map((item) => (
+            <option key={item.id} value={item.id}>
+              {item.name} · {item.event}
+            </option>
+          ))}
+        </select>
+      </label>
+      <TemplateEditor
+        key={selected?.id ?? "new"}
+        item={selected}
+        boundTo={data.destinations
+          .filter((dest) => selected && Object.values(dest.subscriptions).includes(selected.id))
+          .map((dest) => dest.name)}
+        provider={data.destinations[0]?.type ?? "tg"}
+        time={data.time}
+        onCreated={setChoice}
+      />
+    </>
+  );
+}
+function BarkFields({ destination, saved }: { destination?: Destination; saved?: ActionResult }) {
+  const { t } = useTranslation();
+  const [secret, setSecret] = useState("");
+  const [group, setGroup] = useState(destination?.group ?? "");
+  const [ttl, setTtl] = useState(String(destination?.ttl ?? ""));
+  useEffect(() => {
+    if (saved?.ok) setSecret("");
+  }, [saved]);
+  return (
+    <>
+      <Input
+        name="secret"
+        type="password"
+        autoComplete="new-password"
+        label={t("Bark device key or push URL", "Bark 设备密钥或推送地址")}
+        description={
+          destination?.hasSecret
+            ? t(
+                "Leave blank to keep the key. A new key requires a new test and subscriptions.",
+                "留空保留已保存的密钥。更换密钥后需要重新测试并订阅。",
+              )
+            : t(
+                "Paste the HTTPS URL from api.day.app to import the key, group and TTL. Templates supply the title and message.",
+                "粘贴 api.day.app 的完整推送地址，可提取密钥、分组和保存时长。标题和正文使用所选模板。",
+              )
+        }
+        required={!destination?.hasSecret}
+        value={secret}
+        onChange={setSecret}
+        onPaste={(e) => {
+          const imported = parseBarkUrl(e.clipboardData.getData("text").trim());
+          if (!imported) return;
+          e.preventDefault();
+          setSecret(imported.key);
+          if (imported.group !== null) setGroup(imported.group);
+          if (imported.ttl !== null) setTtl(imported.ttl);
+        }}
+      />
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Input
+          name="group"
+          label={t("Group", "通知分组")}
+          placeholder="Headscale"
+          value={group}
+          onChange={setGroup}
+        />
+        <Input
+          name="ttl"
+          label={t("History TTL (seconds)", "历史记录保存时长（秒）")}
+          inputMode="numeric"
+          pattern="[0-9]+"
+          placeholder="600"
+          value={ttl}
+          onChange={setTtl}
+          description={t(
+            "Applies only to archived messages. Leave blank for the app default.",
+            "仅对已存入历史记录的消息生效。留空使用 App 默认值。",
+          )}
+        />
+      </div>
+    </>
+  );
+}
+function DestinationEditor({ destination: d }: { destination?: Destination }) {
+  const { t } = useTranslation();
+  const save = useFetcher<ActionResult>();
+  const [type, setType] = useState(d?.type ?? "tg");
+  const tg = type === "tg";
+  return (
+    <div className="space-y-2 pb-4">
+      <save.Form method="post" className="space-y-4">
+        <input type="hidden" name="intent" value="save_destination" />
+        {d && <input type="hidden" name="id" value={d.id} />}
+        <div className="grid gap-4 sm:grid-cols-2 sm:items-end">
+          <Input
+            name="name"
+            label={t("Name", "名称")}
+            required
+            maxLength={80}
+            defaultValue={d?.name}
+            placeholder={t("On-call team", "运维群")}
+          />
+          <label className={field}>
+            {t("Channel", "通知渠道")}
+            <select
+              className={selectClass}
+              name="type"
+              value={type}
+              onChange={(e) => {
+                const value = e.target.value;
+                if (value === "tg" || value === "bark" || value === "bank") setType(value);
+              }}
+            >
+              <option value="tg">Telegram (TG)</option>
+              <option value="bark">Bark (iOS)</option>
+              <option value="bank">bank (Webhook)</option>
+            </select>
+          </label>
+        </div>
+        {type === "bark" ? (
+          <BarkFields destination={d?.type === "bark" ? d : undefined} saved={save.data} />
+        ) : (
+          <>
+            {tg ? (
+              <Input key="tg" name="target" label="Chat ID" required defaultValue={d?.target} />
+            ) : (
+              <Input
+                key="bank"
+                name="endpoint"
+                label="Webhook URL"
+                required
+                type="url"
+                defaultValue={d?.endpoint}
+              />
+            )}
+            <Input
+              key={type + String(d?.tested) + String(save.data?.ok)}
+              name="secret"
+              type="password"
+              autoComplete="new-password"
+              label={tg ? "Bot Token" : "Bearer Token"}
+              required={tg && !(d?.type === type && d.hasSecret)}
+              description={
+                d?.type === type && d.hasSecret
+                  ? t(
+                      "Leave blank to keep the stored credential.",
+                      "凭据已保存，留空可保留原值。更换接收目标或凭据后需重新测试并订阅。 ",
+                    )
+                  : undefined
+              }
+            />
+          </>
+        )}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label className={check}>
+            <input type="checkbox" name="enabled" defaultChecked={d?.enabled ?? true} />
+            {t("Enable destination", "启用此通知对象")}
+          </label>
+          <Button
+            className="min-h-11"
+            variant="primary"
+            type="submit"
+            pending={save.state !== "idle"}
+          >
+            {t("Save destination", "保存对象")}
+          </Button>
+        </div>
+        <Feedback result={save.data} />
+      </save.Form>
+      {d && <Remove id={d.id} kind="destination" />}
+    </div>
+  );
+}
+function TemplateEditor({
+  item,
+  boundTo,
+  provider,
+  time,
+  onCreated,
+}: {
+  item?: Template;
+  boundTo: string[];
+  provider: Destination["type"];
+  time: string;
+  onCreated: (id: string) => void;
+}) {
+  const { t } = useTranslation();
+  const label = useEventLabel();
+  const save = useFetcher<ActionResult>();
+  const [event, setEvent] = useState(item?.event ?? "machine.offline");
+  const example = defaultNotificationTemplates.find((template) => template.event === event);
+  const [title, setTitle] = useState(item?.title ?? example?.title ?? "");
+  const [body, setBody] = useState(item?.body ?? example?.body ?? "");
+  const matchesExample = title === example?.title && body === example?.body;
+  function changeEvent(value: string) {
+    const next = defaultNotificationTemplates.find((template) => template.event === value);
+    if (!item && matchesExample && next) {
+      setTitle(next.title);
+      setBody(next.body);
+    }
+    setEvent(value);
+  }
+  const [chosenProvider, setPreviewProvider] = useState<Destination["type"]>();
+  const previewProvider = chosenProvider ?? provider;
+  const vars = sampleVariables(event, previewProvider, "https://headscale.example.com", time);
+  const invalid = validateNotificationTemplate(title, body, event);
+  const created = !item && save.data?.ok ? save.data.data?.id : undefined;
+  useEffect(() => {
+    if (created && save.state === "idle") onCreated(created);
+  }, [created, save.state, onCreated]);
+  return (
+    <div className="space-y-2">
+      <save.Form method="post" className="space-y-4">
+        <input name="intent" type="hidden" value="save_template" />
+        {item && <input type="hidden" name="id" value={item.id} />}
+        <div className="grid gap-4 sm:grid-cols-2 sm:items-end">
+          <Input
+            name="name"
+            label={t("Template name", "模板名称")}
+            defaultValue={item?.name}
+            maxLength={80}
+            required
+          />
+          <label className={field}>
+            {t("Event", "触发事件")}
+            <select
+              name="event"
+              disabled={boundTo.length > 0}
+              className={selectClass}
+              value={event}
+              onChange={(e) => changeEvent(e.target.value)}
+            >
+              {[...events, "test"].map((value) => (
+                <option key={value} value={value}>
+                  {label(value)} · {value}
+                </option>
+              ))}
+              {item && !automatic(item.event) && item.event !== "test" && (
+                <option value={item.event}>{item.event}</option>
+              )}
+            </select>
+          </label>
+        </div>
+        {boundTo.length > 0 && (
+          <>
+            <input type="hidden" name="event" value={event} />
+            <p className="text-muted text-sm wrap-anywhere">
+              {t("Used by ", "使用此模板的通知对象有 ")}
+              {boundTo.join(t(", ", "、"))}
+              {t(
+                ". Remove these subscriptions before changing the event or deleting the template.",
+                "。更改事件或删除模板前，请先解除这些绑定。",
+              )}
+            </p>
+          </>
+        )}
+        <p className="text-muted text-sm">
+          {!automatic(event)
+            ? t("Manual tests only.", "此模板仅用于手动测试。")
+            : event === "connection.changed"
+              ? t(
+                  "Compares scheduled probes between two machines. Paths include direct, derp and peer.",
+                  "比较同一对设备的探测结果。direct 表示直连，derp 表示 DERP 中继，peer 表示节点中继。",
+                )
+              : t(
+                  "Headscale must report a status change. The first observation sets the baseline.",
+                  "首次读取只记录状态。之后，Headscale 报告设备状态变化时才会发送通知。",
+                )}
+        </p>
+        {example && !matchesExample && (
+          <Button
+            type="button"
+            className="min-h-11"
+            onClick={() => {
+              if (
+                !window.confirm(
+                  t(
+                    "Replace the title and message with this example?",
+                    "用当前事件的示例替换标题和正文？保存模板后才会生效。",
+                  ),
+                )
+              )
+                return;
+              setTitle(example.title);
+              setBody(example.body);
+            }}
+          >
+            {t("Use event example", "填入事件示例")}
+          </Button>
+        )}
+        <Input
+          name="title"
+          label={t("Title", "消息标题")}
+          value={title}
+          onChange={setTitle}
+          maxLength={200}
+          required
+        />
+        <label className={field}>
+          {t("Message", "消息正文")}
+          <textarea
+            className={cn(controlClass, "h-40 resize-y p-3 font-normal")}
+            name="body"
+            value={body}
+            onChange={(e) => setBody(e.target.value)}
+            maxLength={4000}
+            required
+          />
+        </label>
+        <p className="text-muted text-sm">
+          {t(
+            "Use plain text in both fields. For example, {{machine}} becomes the machine name. Time is shown in Asia/Shanghai.",
+            "标题和正文都用纯文本。用双花括号插入变量，例如 {{machine}} 会替换为设备名，{{time}} 显示北京时间。",
+          )}
+        </p>
+        <div className="text-muted flex flex-wrap gap-x-3 gap-y-1 text-sm wrap-anywhere">
+          {t("Variables", "可用变量")}
+          {notificationVariables
+            .filter((name) => vars[name])
+            .map((name) => (
+              <code key={name}>{"{{" + name + "}}"}</code>
+            ))}
+        </div>
+        {invalid.length > 0 && (
+          <p role="alert" className="text-bad text-sm wrap-anywhere">
+            {t("Check variables", "请检查变量")} {invalid.join(", ")}
+          </p>
+        )}
+        <div className="bg-subtle rounded-md p-4 text-sm wrap-anywhere" aria-live="polite">
+          <label className="text-muted mb-2 flex flex-wrap items-center justify-between gap-2">
+            {t("Preview channel · Sample data", "预览渠道 · 示例数据")}
+            <select
+              className={cn(selectClass, "w-auto")}
+              value={previewProvider}
+              onChange={(e) => {
+                const value = e.target.value;
+                if (value === "tg" || value === "bark" || value === "bank")
+                  setPreviewProvider(value);
+              }}
+            >
+              <option value="tg">Telegram</option>
+              <option value="bark">Bark</option>
+              <option value="bank">bank (Webhook)</option>
+            </select>
+          </label>
+          <p className="font-semibold">{renderNotificationTemplate(title, vars)}</p>
+          <p className="mt-2 whitespace-pre-wrap">{renderNotificationTemplate(body, vars)}</p>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label className={check}>
+            <input type="checkbox" name="enabled" defaultChecked={item?.enabled ?? true} />
+            {t("Enable template", "启用此模板")}
+          </label>
+          <Button
+            type="submit"
+            className="min-h-11"
+            variant="primary"
+            pending={save.state !== "idle"}
+            disabled={invalid.length > 0}
+          >
+            {t("Save template", "保存模板")}
+          </Button>
+        </div>
+        <Feedback result={save.data} />
+        {automatic(event) && !boundTo.length && (
+          <p className="text-muted text-sm">
+            {t(
+              "After saving, select this template for the matching event on a tested destination and save subscriptions.",
+              "保存后，回到已通过测试的通知对象，在「自动通知」中为对应事件选择此模板，再点「保存自动通知」。",
+            )}
+          </p>
+        )}
+      </save.Form>
+      {item && !boundTo.length && !item.id.startsWith("default-") && (
+        <Remove kind="template" id={item.id} />
+      )}
+    </div>
+  );
+}
+function Delivery({
+  destination: d,
+  templates,
+}: {
+  destination: Destination;
+  templates: Template[];
+}) {
+  const { t } = useTranslation();
+  const label = useEventLabel();
+  const test = useFetcher<ActionResult>();
+  const subscribe = useFetcher<ActionResult>();
+  return (
+    <>
+      <test.Form method="post" className="flex flex-wrap items-end gap-3">
+        <input name="intent" type="hidden" value="send_test" />
+        <input name="destination_id" type="hidden" value={d.id} />
+        <label className={cn(field, "flex-1 basis-48")}>
+          {t("Test template", "测试模板")}
+          <select className={selectClass} name="template_id" defaultValue="default-test">
+            {templates.map((item) => (
+              <option value={item.id} key={item.id}>
+                {item.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <Button className="min-h-11" type="submit" pending={test.state !== "idle"}>
+          {t("Send test message", "发送测试消息")}
+        </Button>
+      </test.Form>
+      <Feedback result={test.data} />
+      {d.tested && (
+        <subscribe.Form method="post" className="space-y-3">
+          <input name="intent" type="hidden" value="subscribe" />
+          <input name="id" type="hidden" value={d.id} />
+          <fieldset className="min-w-0 space-y-3">
+            <legend className="text-sm font-semibold">
+              {t("Automatic notifications for all machines", "自动通知 · 全部设备")}
+            </legend>
+            {events.map((event) => (
+              <label
+                key={event}
+                className="grid min-w-0 items-center gap-2 text-sm sm:grid-cols-[10rem_minmax(0,1fr)]"
+              >
+                {label(event)}
+                <select
+                  key={d.subscriptions[event] ?? ""}
+                  name={event}
+                  className={selectClass}
+                  defaultValue={d.subscriptions[event] ?? ""}
+                >
+                  <option value="">{t("Do not send", "不发送")}</option>
+                  {templates
+                    .filter((item) => item.event === event)
+                    .map((item) => (
+                      <option value={item.id} key={item.id}>
+                        {item.name}
+                        {!item.enabled ? t(" (paused)", "（已暂停）") : null}
+                      </option>
+                    ))}
+                </select>
+              </label>
+            ))}
+          </fieldset>
+          <Button
+            className="min-h-11"
+            variant="primary"
+            type="submit"
+            pending={subscribe.state !== "idle"}
+          >
+            {t("Save subscriptions", "保存自动通知")}
+          </Button>
+          <Feedback result={subscribe.data} />
+        </subscribe.Form>
+      )}
+    </>
+  );
+}
