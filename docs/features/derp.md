@@ -14,7 +14,7 @@ for active tests and connection paths.
 
 Open **Machines → DERP management** with network and policy read access. A standalone DERP server does not register as a machine. A relay installed before tracking was available can be checked without reinstalling. Enter its dedicated DNS name, region ID, public TLS port and public STUN port, then select **Run checks**. Select **Check another** if other relays are already tracked. For supported single-node policy regions, select the hostname to fill the form.
 
-Network and policy writers can check and track relays even with a read-only Headscale policy. Headplane stores up to 100 distinct endpoints and their latest results in its own database, visible to DERP readers. Exports from either MikroTik entry point save these fields by default for writers. Disable **Track this export in DERP** for a local-only export. **Stop tracking** removes the record and revokes pending reports. Neither operation modifies the router or publishes a region.
+Network and policy writers can check and track relays even with a read-only Headscale policy. Headplane stores up to 100 distinct endpoints and their latest results in its own database, visible to DERP readers. Installer and region exports save the platform and endpoint by default for writers. Select the platform when checking an untracked relay. Existing tracking records default to MikroTik. Changing platform clears earlier checks and revokes pending installer reports. Disable **Track this export in DERP** for a local-only export. **Stop tracking** removes the record and revokes pending reports. Neither operation modifies the relay or publishes a region.
 
 - **RouterOS** displays the last stage sent by an opted-in installer. Without a report, inspect the router terminal. Import completion only confirms startup during installation.
 - **Public checks** run from the Headplane host, once per request, with a ten-second minimum interval per instance. All DNS answers must be public unicast. One address is tested, preferring IPv4. TLS verifies the hostname and trust chain. The DERP probe expects an empty HTTP 200 with wildcard CORS at `/derp/probe` and follows no redirects. STUN checks a UDP binding response. For IPv4-mapped IPv6 replies (`::ffff:a.b.c.d`), Headplane checks the embedded IPv4 address. A private mapping can indicate source NAT on inbound packets. These checks do not exercise client authorization or peer traffic.
@@ -36,7 +36,20 @@ File publication creates `headplane-derp-<id>.yaml` beside the configuration and
 
 Open **Machines → DERP management** with network and policy read access. Search by region, ID or hostname and refresh to read the current map. The table combines the Headscale reports API (or Agent) with policy entries. An entry in the table does not prove that the relay is reachable.
 
-Choose **Add DERP relay** to prepare a [MikroTik script](/features/mikrotik) and download YAML. The region export and policy change need no WAN interface. Only a router install needs the interface name. Neither export creates a Headscale key or changes the running network.
+Choose **Add DERP relay** and select **Linux Docker** or [MikroTik RouterOS](/features/mikrotik). Download the installer and the separate region YAML. The region export and policy change need no WAN interface. Only a router install needs the interface name. Neither export creates a Headscale key or changes the running network.
+
+### Install a Linux Docker relay
+
+1. Install Bash and Docker Engine on the Linux host. Point a dedicated DNS name at the host. Enter a trusted HTTPS Headscale URL reachable from the container. The relay uses the Headscale `/verify` endpoint and denies new clients when verification fails.
+2. Choose the public TCP and STUN UDP ports. Allow STUN directly to the host (default UDP 3478). Check host, cloud and upstream firewall rules. Docker publishes the selected ports when the container starts.
+   - **HTTPS direct** on 443 uses automatic certificates. Reserve TCP 80 and 443.
+   - **HTTPS direct** on another port (e.g. 8443) uses manual TLS. Place the PEM full chain and private key in `/var/lib/headplane-derp/<id>/certs/` as `<hostname>.crt` and `<hostname>.key` before installation. Restrict key permissions and restart the container after renewal.
+   - **HTTP via proxy** requires a TLS reverse proxy on the same host. Preserve HTTP/1.1 Upgrade and forward to `http://127.0.0.1:8080` or the selected local port. Use a different public HTTPS port. Only the public endpoint goes in the map.
+3. Transfer and review `derper-linux.sh`. If needed, sign in to the project registry with read-only access using `sudo docker login docker.aab.icu`. Run `sudo bash derper-linux.sh`. Docker uses the local `docker.aab.icu/derper:v1.102.5` image or pulls it if missing. No registry credentials or registration keys are stored in the export.
+4. Check `sudo docker logs headplane-derper-<id>`. The installer leaves an existing container of the same name intact. Keep `/var/lib/headplane-derp/<id>` for identity and certificates. Linux uses public checks without RouterOS progress reports.
+5. Run **Public checks** in Headplane before publishing. New Linux regions use code `linux-<id>` and name `Linux <id>`. Editing an existing policy endpoint keeps its original name and code.
+
+### Publish the region
 
 After deploying and testing the relay, use **Publish to DERP Map** to add a policy region. This requires network and policy write access, an existing writable database policy, support for `derpMap` and a map available for collision checks. Use an unused ID from 900 to 999. The region is published to connected devices. Confirm reception with `tailscale netcheck`. Avoid simultaneous edits in the ACL editor or other instances. The page rejects stale revisions, but the Headscale policy API does not offer atomic conditional writes.
 

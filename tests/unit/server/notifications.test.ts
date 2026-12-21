@@ -7,6 +7,7 @@ import { notificationDestinations, notificationTemplates } from "~/server/db/sch
 import {
   coalescePathChanges,
   createNotificationMonitor,
+  isQuietHours,
   trackChanges,
 } from "~/server/notifications/monitor";
 import {
@@ -171,6 +172,14 @@ test("folds reverse probes into the same pair and drops intermediate DERP names"
   expect(coalescePathChanges([first, back])).toEqual([]);
   const merged = coalescePathChanges([first, { ...back, after: "peer" }]);
   expect(merged).toMatchObject([{ before: "direct", after: "peer", derpName: undefined }]);
+  expect(merged[0]).toMatchObject({ source: router, target: nas });
+});
+
+test("quiet hours use Asia/Shanghai and support overnight windows", () => {
+  const midnightThirty = Date.parse("2026-12-20T16:30:00.000Z");
+  const morning = Date.parse("2026-12-21T01:00:00.000Z");
+  expect(isQuietHours(midnightThirty, { start: "23:00", end: "08:00" })).toBe(true);
+  expect(isQuietHours(morning, { start: "23:00", end: "08:00" })).toBe(false);
 });
 
 function digestFixture() {
@@ -228,6 +237,30 @@ function digestFixture() {
     },
   };
 }
+
+test("supports a 30-minute downgrade-only window and cancels recovered changes", async () => {
+  await using fixture = digestFixture();
+  const { poll, sent, db, destination } = fixture;
+  db.update(notificationDestinations)
+    .set({
+      settings: { ...destination.settings, pathBatchMinutes: 30, pathOnlyDowngrade: true },
+    })
+    .where(eq(notificationDestinations.id, destination.id))
+    .run();
+  await poll(0, "direct");
+  await poll(30_000, "derp");
+  await poll(60_000, "derp");
+  await poll(90_000, "direct");
+  await poll(120_000, "direct");
+  await poll(1_920_000);
+  expect(sent).toEqual([]);
+  await poll(1_950_000, "derp");
+  await poll(1_980_000, "derp");
+  await poll(3_779_999);
+  expect(sent).toEqual([]);
+  await poll(3_780_000);
+  expect(sent).toMatchObject([{ title: "连接方式变化（1 条）" }]);
+});
 
 test("sends one digest five minutes after confirmation even on an empty poll", async () => {
   await using fixture = digestFixture();
@@ -297,6 +330,26 @@ test("keeps each pair in one delivery for existing single-pair templates", async
       body: "direct to derp\n\nrouter / phone\ndirect to peer",
     },
   ]);
+});
+
+test("equivalent settings with a different key order keep a pending digest", async () => {
+  await using fixture = digestFixture();
+  const { poll, sent, db, destination } = fixture;
+  await poll(0, "direct");
+  await poll(30_000, "derp");
+  await poll(60_000, "derp");
+  db.update(notificationDestinations)
+    .set({
+      settings: {
+        subscriptions: destination.settings.subscriptions,
+        target: destination.settings.target,
+        tested: destination.settings.tested,
+      },
+    })
+    .where(eq(notificationDestinations.id, destination.id))
+    .run();
+  await poll(360_000);
+  expect(sent).toMatchObject([{ title: "连接方式变化（1 条）" }]);
 });
 
 test("a changed recipient never inherits a pending digest", async () => {
@@ -468,6 +521,7 @@ test("a failed delivery does not stop the queue and pending messages use the lat
     })
     .run();
   let online = true;
+  let failedAttempts = 0;
   const sent: string[] = [];
   const monitor = createNotificationMonitor({
     db,
@@ -480,6 +534,7 @@ test("a failed delivery does not stop the queue and pending messages use the lat
     probes: () => empty,
     send: async (_, message) => {
       if (message.title.includes("router")) {
+        failedAttempts++;
         db.update(notificationTemplates)
           .set({ title: "Alert: {{machine}}" })
           .where(eq(notificationTemplates.id, id))
@@ -493,7 +548,8 @@ test("a failed delivery does not stop the queue and pending messages use the lat
     await monitor.poll();
     online = false;
     await monitor.poll();
-    expect(sent).toEqual(["Alert: nas"]);
+      expect(sent).toEqual(["Alert: nas"]);
+    expect(failedAttempts).toBe(2);
   } finally {
     await monitor.dispose();
     db.$client.close();

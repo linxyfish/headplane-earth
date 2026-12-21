@@ -10,6 +10,7 @@ export const derpDeployments = sqliteTable("derp_deployments", {
   hostname: text("hostname").notNull(),
   port: integer("port").notNull(),
   stunPort: integer("stun_port").notNull(),
+  platform: text("platform", { enum: ["mikrotik", "linux"] }).notNull().default("mikrotik"),
   protocol: text("protocol", { enum: ["https", "http"] })
     .notNull()
     .default("https"),
@@ -79,6 +80,9 @@ export const notificationDestinations = sqliteTable("notification_destinations",
       ttl?: number;
       secret?: string;
       tested?: boolean;
+      pathBatchMinutes?: number;
+      pathOnlyDowngrade?: boolean;
+      quietHours?: { start: string; end: string };
       subscriptions?: Partial<
         Record<import("~/utils/notification-templates").NotificationEvent, string>
       >;

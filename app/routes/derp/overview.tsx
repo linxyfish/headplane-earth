@@ -16,6 +16,7 @@ import PageError from "~/components/page-error";
 import PageHeader from "~/components/page-header";
 import { SetupForm, type RelayFields } from "~/routes/settings/auth-keys/dialogs/mikrotik-setup";
 import { useTranslation } from "~/utils/i18n";
+import { relayRegion } from "~/utils/mikrotik-deployment";
 import { toastClientAction } from "~/utils/toast";
 
 import type { Route } from "./+types/overview";
@@ -29,6 +30,19 @@ export const ErrorBoundary = PageError;
 type Data = Route.ComponentProps["loaderData"];
 type Region = Data["regions"][number];
 
+function availableRegionIds(data: Data) {
+  const used = new Set(data.regions.map((r) => r.id));
+  const reservedCodes = new Set(data.regions.map((r) => r.code.toLowerCase()));
+  const tracked = new Set(data.deployments.map((row) => row.region));
+  return Array.from({ length: 100 }, (_, i) => 900 + i).filter(
+    (id) =>
+      !used.has(id) &&
+      !tracked.has(id) &&
+      !reservedCodes.has(relayRegion(id).code) &&
+      !reservedCodes.has(relayRegion(id, "linux").code),
+  );
+}
+
 function RelayDialog({
   data,
   existing,
@@ -39,13 +53,21 @@ function RelayDialog({
   draft?: Data["deployments"][number];
 }) {
   const { t } = useTranslation();
-  const used = new Set(data.regions.map((r) => r.id));
-  const tracked = new Set(data.deployments.map((row) => row.region));
-  const free = Array.from({ length: 100 }, (_, i) => 900 + i).find(
-    (id) => !used.has(id) && !tracked.has(id),
-  );
-  const initial = {
-    protocol: draft?.protocol,
+  const free = availableRegionIds(data)[0];
+  const saved =
+    draft ??
+    data.deployments.find(
+      (row) =>
+        row.region === existing?.id &&
+        row.hostname === existing.hostname &&
+        row.port === existing.port &&
+        row.stunPort === existing.stunPort,
+    );
+  const initial: RelayFields = {
+    platform:
+      saved?.platform ??
+      (existing && existing.code === relayRegion(existing.id, "linux").code ? "linux" : "mikrotik"),
+    protocol: saved?.protocol,
     hostname: existing?.hostname ?? draft?.hostname ?? "",
     region: String(existing?.id ?? draft?.region ?? free ?? ""),
     port: String(existing?.port ?? draft?.port ?? 8443),
@@ -75,10 +97,17 @@ function RelayDialog({
           )}
         </Callout>
       );
-    if (!existing && used.has(Number(fields.region)))
+    if (
+      !existing &&
+      data.regions.some(
+        (r) =>
+          r.id === Number(fields.region) ||
+          r.code.toLowerCase() === relayRegion(fields.region, fields.platform).code,
+      )
+    )
       return (
         <Callout variant="warning">
-          {t("Region ID already in use.", "该区域 ID 已被占用，请选择其他 ID。")}
+          {t("Region ID or code already in use.", "该区域 ID 或代码已被占用，请选择其他 ID。")}
         </Callout>
       );
     if (/(^|\.)tailscale\.com$/.test(fields.hostname))
@@ -100,7 +129,7 @@ function RelayDialog({
         <p className="text-muted">
           {t(
             "Publish after verifying external HTTPS and STUN. Deployment and policy changes are separate.",
-            "请在外网验证 HTTPS 和 STUN 后再发布。下载脚本不会修改策略，更新策略也不会修改路由器。",
+            "请在外网验证 HTTPS 和 STUN 后再发布。下载脚本不会修改策略，发布也不会安装中继。",
           )}
         </p>
         <ActionDialog
@@ -145,8 +174,8 @@ function RelayDialog({
       <DialogTitle>{title}</DialogTitle>
       <DialogDescription>
         {t(
-          "Generate a MikroTik script or export a region without an auth key. Only the script requires a WAN interface.",
-          "无需创建认证密钥。生成 MikroTik 脚本时才需要填写 WAN 接口。",
+          "Choose a platform to download the installer and region YAML. No auth key is required.",
+          "选择部署平台，下载中继安装脚本和区域 YAML，无需注册密钥。",
         )}
       </DialogDescription>
       <SetupForm
@@ -199,9 +228,7 @@ export default function Page({ loaderData: data }: Route.ComponentProps) {
       ? t(entry.sample.count + " devices reported latency", entry.sample.count + " 台设备上报测速")
       : t("No samples yet", "暂无测速样本");
   }
-  const freeIds = Array.from({ length: 100 }, (_, i) => i + 900).filter(
-    (id) => !data.regions.some((r) => r.id === id || r.code.toLowerCase() === "mt-" + id),
-  );
+  const freeIds = availableRegionIds(data);
   const filtered = data.regions.filter((r) =>
     [r.id, r.name, r.code, r.hostname].join(" ").toLowerCase().includes(query.trim().toLowerCase()),
   );
@@ -298,8 +325,8 @@ export default function Page({ loaderData: data }: Route.ComponentProps) {
                     </Button>
                   }
                   description={t(
-                    `Remove region ${r.id} from the policy? A configured region with this ID may become visible again. This leaves the router unchanged.`,
-                    `从策略中移除区域 ${r.id}？同 ID 的配置文件区域可能重新生效。此操作不会删除路由器上的容器。`,
+                    `Remove region ${r.id} from the policy? A configured region with this ID may become visible again. The relay keeps running.`,
+                    `从策略中移除区域 ${r.id}？同 ID 的配置文件区域可能重新生效。此操作不会删除中继容器。`,
                   )}
                 />
               </div>

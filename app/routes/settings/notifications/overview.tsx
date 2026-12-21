@@ -50,6 +50,9 @@ export async function loader({ request, context }: Route.LoaderArgs) {
       ttl: settings.ttl,
       hasSecret: !!settings.secret,
       tested: !!settings.tested,
+      pathBatchMinutes: settings.pathBatchMinutes ?? 5,
+      pathOnlyDowngrade: !!settings.pathOnlyDowngrade,
+      quietHours: settings.quietHours,
       subscriptions: settings.subscriptions ?? {},
     }));
   const templates = db
@@ -621,8 +624,8 @@ function TemplateEditor({
             ? t("Manual tests only.", "此模板仅用于手动测试。")
             : event === "connection.changed"
               ? t(
-                  "Path changes are grouped for five minutes. Use {{change_count}} for the number of pairs and {{change_summary}} for all changes. {{derp_name}} refers to the first pair.",
-                  "连接变化汇总 5 分钟后发送。{{change_count}} 是设备对数量，{{change_summary}} 列出各对设备的路径变化和 DERP 名称。{{derp_name}} 仅对应第一对。",
+                  "Path changes use the destination summary window. Use {{change_count}} for the number of pairs and {{change_summary}} for all changes. {{derp_name}} refers to the first pair.",
+                  "连接变化按通知对象的汇总周期发送。{{change_count}} 是设备对数量，{{change_summary}} 列出各对设备的路径变化和 DERP 名称。{{derp_name}} 仅对应第一对。",
                 )
               : t(
                   "Headscale must report a status change. The first observation sets the baseline.",
@@ -901,6 +904,59 @@ function Subscriptions({
             </select>
           </label>
         ))}
+      </fieldset>
+      <fieldset className="bg-subtle min-w-0 space-y-3 rounded-md p-3">
+        <legend className="text-sm font-semibold">
+          {t("Path change policy", "连接变化策略")}
+        </legend>
+        <label className={field}>
+          {t("Summary window", "汇总周期")}
+          <select
+            name="path_batch_minutes"
+            className={selectClass}
+            defaultValue={String(d.pathBatchMinutes ?? 5)}
+          >
+            {[5, 10, 30, 60].map((minutes) => (
+              <option value={minutes} key={minutes}>
+                {t(`${minutes} minutes`, `${minutes} 分钟`)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className={check}>
+          <input
+            type="checkbox"
+            name="path_only_downgrade"
+            defaultChecked={d.pathOnlyDowngrade}
+          />
+          {t("Only report direct paths changing to a relay", "仅通知直连降级为中继")}
+        </label>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className={field}>
+            {t("Quiet hours start", "免打扰开始")}
+            <input
+              className={selectClass}
+              type="time"
+              name="quiet_start"
+              defaultValue={d.quietHours?.start ?? ""}
+            />
+          </label>
+          <label className={field}>
+            {t("Quiet hours end", "免打扰结束")}
+            <input
+              className={selectClass}
+              type="time"
+              name="quiet_end"
+              defaultValue={d.quietHours?.end ?? ""}
+            />
+          </label>
+        </div>
+        <p className="text-muted text-sm">
+          {t(
+            "Quiet hours apply to path summaries in Asia/Shanghai. Offline and recovery alerts stay immediate.",
+            "免打扰按 Asia/Shanghai 生效，仅影响路径汇总。设备离线和恢复在线仍立即通知。",
+          )}
+        </p>
       </fieldset>
       <Button
         className="min-h-11"

@@ -48,7 +48,9 @@ Set `headscale.api_key` in the Headplane configuration for all automatic events.
 
 The monitor polls every five seconds. Offline and recovery notifications enter the delivery queue on detection. Scheduled probes run in batches every 30 seconds. The first known status or path sets a baseline. Two fresh probes must agree on the new path. Reverse probes count as the same pair. Unknown paths and repeated snapshots do not count.
 
-The first confirmed change starts a five-minute window for each subscribed destination. Further changes share the same deadline. On the first successful poll at or after the deadline, Headplane sends one summary showing the starting and final paths for each pair. Pairs that return to their starting path drop out. If none remain, the window closes silently. A later change starts a new window.
+The first confirmed change starts a five-minute window for each subscribed destination by default. In the destination’s **Subscriptions** dialog, choose a 5, 10, 30 or 60 minute window. Further changes share the same deadline. On the first successful poll at or after the deadline, Headplane sends one summary showing the starting and final paths for each pair. Pairs that return to their starting path drop out. If none remain, the window closes silently. A later change starts a new window.
+
+Enable **Only report direct paths changing to a relay** to suppress relay-to-relay changes and relay recoveries. Headplane evaluates the complete coalesced path before applying this filter, so a degradation that recovers during the window is canceled automatically. Set both **Quiet hours start** and **Quiet hours end** to delay path summaries during that interval. Quiet hours use Asia/Shanghai and support intervals that cross midnight. Offline and recovery notifications remain immediate.
 
 Headplane drops pending entries for offline, expired or removed machines. Disabling a destination or its template, unsubscribing or changing destination settings clears the affected batch when the monitor observes the change. Pending summaries are kept in memory and are lost on restart.
 
@@ -114,4 +116,4 @@ Supported variables are replaced when a message is rendered.
 
 Unknown variables and variables belonging to another automatic event are rejected when saving. Keep sensitive values out of templates because template content is stored as plain text and may be delivered to more than one destination.
 
-Delivery failures are logged. The queue continues with the next message. Failed messages are not replayed.
+Delivery failures are retried once, then logged. The queue continues with the next message. Separate destinations use independent queues, while events for one destination remain ordered. A retry can duplicate a message when a provider accepted it before returning an error.

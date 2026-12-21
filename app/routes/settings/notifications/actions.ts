@@ -165,6 +165,10 @@ export const notificationAction = createAction({
         "machine.offline": v.string(),
         "machine.online": v.string(),
         "connection.changed": v.string(),
+        path_batch_minutes: optionalText,
+        path_only_downgrade: enabled,
+        quiet_start: optionalText,
+        quiet_end: optionalText,
       },
       async handler(input, { db }) {
         const dest = db
@@ -173,6 +177,16 @@ export const notificationAction = createAction({
           .where(eq(notificationDestinations.id, input.id))
           .get();
         if (!dest?.settings.tested) throw new ActionError("请先成功发送测试消息。", 409);
+        const batchMinutes = input.path_batch_minutes?.trim();
+        if (batchMinutes && (!/^\d+$/.test(batchMinutes) || Number(batchMinutes) < 1 || Number(batchMinutes) > 60))
+          throw new ActionError("连接变化汇总周期应为 1 到 60 分钟。");
+        const quietStart = input.quiet_start?.trim();
+        const quietEnd = input.quiet_end?.trim();
+        const clock = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+        if ((quietStart && !quietEnd) || (!quietStart && quietEnd) || (quietStart && !clock.test(quietStart)) || (quietEnd && !clock.test(quietEnd)))
+          throw new ActionError("免打扰时段请填写完整的 HH:mm 时间。");
+        if (quietStart && quietEnd && quietStart === quietEnd)
+          throw new ActionError("免打扰开始和结束时间不能相同。");
         const subscriptions: Partial<Record<NotificationEvent, string>> = {};
         for (const event of events) {
           const selected = input[event];
@@ -187,7 +201,16 @@ export const notificationAction = createAction({
           subscriptions[event] = selected;
         }
         db.update(notificationDestinations)
-          .set({ settings: { ...dest.settings, subscriptions }, updatedAt: new Date() })
+          .set({
+            settings: {
+              ...dest.settings,
+              subscriptions,
+              pathBatchMinutes: batchMinutes ? Number(batchMinutes) : undefined,
+              pathOnlyDowngrade: isEnabled(input.path_only_downgrade),
+              quietHours: quietStart && quietEnd ? { start: quietStart, end: quietEnd } : undefined,
+            },
+            updatedAt: new Date(),
+          })
           .where(eq(notificationDestinations.id, dest.id))
           .run();
         return ok("自动通知设置已保存。");

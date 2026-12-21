@@ -25,9 +25,47 @@ type Device = Pick<
 >;
 
 const pathConfirmations = 2;
-const pathNotificationBatchMs = 5 * 60_000;
+const defaultPathNotificationBatchMs = 5 * 60_000;
 
 type PathChange = Extract<Change, { event: "connection.changed" }>;
+type QuietHours = NonNullable<NotificationDestination["settings"]["quietHours"]>;
+
+function pathNotificationBatchMs(settings: NotificationDestination["settings"]) {
+  const minutes = settings.pathBatchMinutes;
+  return typeof minutes === "number" && Number.isInteger(minutes) && minutes >= 1 && minutes <= 60
+    ? minutes * 60_000
+    : defaultPathNotificationBatchMs;
+}
+
+function isPathDowngrade(change: PathChange) {
+  return change.before === "direct" && change.after !== "direct";
+}
+
+export function isQuietHours(now: number, quietHours?: QuietHours) {
+  if (!quietHours?.start || !quietHours.end) return false;
+  const match = (value: string) => {
+    const result = /^(\d{2}):(\d{2})$/.exec(value);
+    if (!result) return;
+    const hour = Number(result[1]);
+    const minute = Number(result[2]);
+    if (hour > 23 || minute > 59) return;
+    return hour * 60 + minute;
+  };
+  const start = match(quietHours.start);
+  const end = match(quietHours.end);
+  if (start === undefined || end === undefined || start === end) return false;
+  const parts = new Intl.DateTimeFormat("en", {
+    timeZone: "Asia/Shanghai",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date(now));
+  const hour = Number(parts.find((part) => part.type === "hour")?.value);
+  const minute = Number(parts.find((part) => part.type === "minute")?.value);
+  if (!Number.isFinite(hour) || !Number.isFinite(minute)) return false;
+  const current = hour * 60 + minute;
+  return start < end ? current >= start && current < end : current >= start || current < end;
+}
 
 function pathChangeKey(change: PathChange) {
   return [change.source.id, change.target.id].sort().join("/");
@@ -44,6 +82,8 @@ export function coalescePathChanges(changes: PathChange[]) {
     }
     const current = {
       ...change,
+      source: previous.source,
+      target: previous.target,
       before: previous.before,
       derpName:
         change.after === "derp"
@@ -61,11 +101,24 @@ export function coalescePathChanges(changes: PathChange[]) {
 interface PathBatch {
   destination: NotificationDestination;
   startedAt: number;
+  durationMs: number;
   changes: PathChange[];
 }
 
+function stableValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stableValue);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([key, item]) => [key, stableValue(item)]),
+    );
+  }
+  return value;
+}
+
 function sameDestination(a: NotificationDestination, b: NotificationDestination) {
-  return a.type === b.type && JSON.stringify(a.settings) === JSON.stringify(b.settings);
+  return a.type === b.type && JSON.stringify(stableValue(a.settings)) === JSON.stringify(stableValue(b.settings));
 }
 
 function renderMessage(
@@ -224,8 +277,30 @@ export function createNotificationMonitor({
   let timer: ReturnType<typeof setInterval> | undefined;
   let track = trackChanges();
   let polling = false;
-  let deliveries = Promise.resolve();
+  let currentPoll: Promise<void> | undefined;
+  const deliveries = new Map<string, Promise<void>>();
   let batches = new Map<string, PathBatch>();
+  function queueDelivery(
+    destinationId: string,
+    event: string,
+    type: string,
+    task: () => Promise<void>,
+  ) {
+    const previous = deliveries.get(destinationId) ?? Promise.resolve();
+    let next: Promise<void>;
+    next = previous
+      .then(task)
+      .catch(() => {
+        if (!signal.aborted) log.warn("server", "Notification delivery failed (%s, %s)", event, type);
+      })
+      .finally(() => {
+        if (deliveries.get(destinationId) === next) deliveries.delete(destinationId);
+      });
+    deliveries.set(destinationId, next);
+  }
+  function waitForDeliveries() {
+    return Promise.all(deliveries.values());
+  }
   function active() {
     return db
       .select()
@@ -234,24 +309,18 @@ export function createNotificationMonitor({
       .all()
       .filter((d) => d.settings.tested && Object.keys(d.settings.subscriptions ?? {}).length);
   }
-  async function poll() {
+  async function pollOnce() {
     if (polling || signal.aborted) return;
     polling = true;
     try {
-      if (!active().length) {
+      const activeDestinations = active();
+      if (!activeDestinations.length) {
         track = trackChanges();
         batches.clear();
         return;
       }
       const machines = await readNodes(AbortSignal.any([signal, AbortSignal.timeout(5000)]));
       if (signal.aborted) return;
-      const now = Date.now();
-      const changes = track(machines, probes(), now);
-      const immediate = changes.filter((change) => change.event !== "connection.changed");
-      const pathChanges = changes.filter(
-        (change): change is PathChange => change.event === "connection.changed",
-      );
-      if (!changes.length && !batches.size) return;
       const enabled = new Map(
         db
           .select()
@@ -260,6 +329,13 @@ export function createNotificationMonitor({
           .all()
           .map((t) => [t.id, t.event]),
       );
+      const now = Date.now();
+      const changes = track(machines, probes(), now);
+      const immediate = changes.filter((change) => change.event !== "connection.changed");
+      const pathChanges = changes.filter(
+        (change): change is PathChange => change.event === "connection.changed",
+      );
+      if (!changes.length && !batches.size) return;
       const online = new Set(
         machines
           .filter(
@@ -271,7 +347,7 @@ export function createNotificationMonitor({
       // Rebuild only for destinations still subscribed to an enabled path template.
       const previous = batches;
       batches = new Map();
-      for (const dest of active()) {
+      for (const dest of activeDestinations) {
         const deliverChanges: Change[] = [...immediate];
         let digest: PathChange[] = [];
         const templateId = dest.settings.subscriptions?.["connection.changed"];
@@ -281,55 +357,71 @@ export function createNotificationMonitor({
             batch && sameDestination(batch.destination, dest)
               ? batch.changes.filter((c) => online.has(c.source.id) && online.has(c.target.id))
               : [];
-          const merged = coalescePathChanges([...pending, ...pathChanges]);
+          const coalesced = coalescePathChanges([...pending, ...pathChanges]);
+          const merged = dest.settings.pathOnlyDowngrade
+            ? coalesced.filter(isPathDowngrade)
+            : coalesced;
           const startedAt = batch && pending.length ? batch.startedAt : now;
-          if (merged.length && now - startedAt >= pathNotificationBatchMs) {
+          const durationMs =
+            batch && pending.length ? batch.durationMs : pathNotificationBatchMs(dest.settings);
+          if (
+            merged.length &&
+            now - startedAt >= durationMs &&
+            !isQuietHours(now, dest.settings.quietHours)
+          ) {
             digest = merged;
             deliverChanges.push(merged[0]);
           } else if (merged.length) {
-            batches.set(dest.id, { destination: dest, startedAt, changes: merged });
+            batches.set(dest.id, { destination: dest, startedAt, durationMs, changes: merged });
           }
         }
         for (const change of deliverChanges) {
           const id = dest.settings.subscriptions?.[change.event];
           if (!id || enabled.get(id) !== change.event) continue;
-          deliveries = deliveries
-            .then(async () => {
-              if (signal.aborted) return;
-              const current = db
-                .select()
-                .from(destinations)
-                .where(eq(destinations.id, dest.id))
-                .get();
-              if (!current?.enabled || !sameDestination(current, dest)) return;
-              const selected = db.select().from(templates).where(eq(templates.id, id)).get();
-              if (!selected?.enabled || selected.event !== change.event) return;
-              const message = renderMessage(
-                selected,
-                change,
-                digest,
-                current.type,
-                headscaleUrl,
-                time,
-              );
-              await send(current, message, encryptionSecret, signal);
-            })
-            .catch(() => {
-              if (!signal.aborted)
-                log.warn(
-                  "server",
-                  "Notification delivery failed (%s, %s)",
-                  change.event,
-                  dest.type,
+          queueDelivery(dest.id, change.event, dest.type, async () => {
+            for (let attempt = 0; attempt < 2; attempt++) {
+              try {
+                if (signal.aborted) return;
+                const current = db
+                  .select()
+                  .from(destinations)
+                  .where(eq(destinations.id, dest.id))
+                  .get();
+                if (!current?.enabled || !sameDestination(current, dest)) return;
+                const selected = db.select().from(templates).where(eq(templates.id, id)).get();
+                if (!selected?.enabled || selected.event !== change.event) return;
+                const message = renderMessage(
+                  selected,
+                  change,
+                  digest,
+                  current.type,
+                  headscaleUrl,
+                  time,
                 );
-            });
+                await send(current, message, encryptionSecret, signal);
+                return;
+              } catch (error) {
+                if (attempt === 1) throw error;
+              }
+            }
+          });
         }
       }
-      return deliveries;
+      await waitForDeliveries();
     } catch {
       if (!signal.aborted) log.warn("server", "Notification poll failed. Keeping previous state.");
     } finally {
       polling = false;
+    }
+  }
+  async function poll() {
+    if (polling || signal.aborted) return;
+    const run = pollOnce();
+    currentPoll = run;
+    try {
+      await run;
+    } finally {
+      if (currentPoll === run) currentPoll = undefined;
     }
   }
   return {
@@ -340,11 +432,11 @@ export function createNotificationMonitor({
       timer.unref();
       void poll();
     },
-    dispose() {
+    async dispose() {
       clearInterval(timer);
       batches.clear();
       controller.abort();
-      return deliveries;
+      await Promise.all([currentPoll, waitForDeliveries()]);
     },
   };
 }

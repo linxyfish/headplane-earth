@@ -11,7 +11,7 @@ import {
 } from "jsonc-parser";
 import * as v from "valibot";
 
-import { validHostname } from "./mikrotik-deployment";
+import { relayRegion, validHostname, type RelayPlatform } from "./mikrotik-deployment";
 
 export class DerpPolicyError extends Error {}
 
@@ -53,7 +53,7 @@ interface Endpoint {
 
 export type Change = { region: string } & (
   | { intent: "remove" }
-  | ({ intent: "create" | "update" } & Endpoint)
+  | ({ intent: "create" | "update" } & Endpoint & { platform?: RelayPlatform })
 );
 
 export function validDerpHost(host: string, server: string) {
@@ -211,7 +211,7 @@ export function changeDerpPolicy(
   if (!/^9\d{2}$/.test(change.region))
     throw new DerpPolicyError("Use a region ID from 900 to 999.");
   const existing = regions.find((r) => r.id === id);
-  const code = "mt-" + id;
+  const { code, name } = relayRegion(id, change.intent === "create" ? change.platform : undefined);
   if (change.intent === "create") {
     if ([...reported, ...regions].some((r) => r.id === id || r.code.toLowerCase() === code)) {
       throw new DerpPolicyError("This region ID or code is already in use.");
@@ -241,7 +241,7 @@ export function changeDerpPolicy(
     const value = {
       RegionID: id,
       RegionCode: code,
-      RegionName: "MikroTik " + id,
+      RegionName: name,
       Nodes: [{ Name: id + "a", RegionID: id, ...endpoint }],
     };
     return applyEdits(text, modify(text, path, value, options));

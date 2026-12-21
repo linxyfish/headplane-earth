@@ -45,6 +45,7 @@ test.runIf(process.env.HP_TEST_DIY_IMAGE).each(["database", "file", "no ACL path
     const auditor = (await app.signIn("auditor")).cookie;
     const load = async () =>
       (await app.call(loader, "/derp", { as })) as Awaited<ReturnType<typeof loader>>;
+    const platform = empty ? "mikrotik" : "linux";
     const port = empty ? 8443 : 443;
     const id = `900:relay.example.com:${port}:3479`;
     const checked = Date.now();
@@ -56,6 +57,7 @@ test.runIf(process.env.HP_TEST_DIY_IMAGE).each(["database", "file", "no ACL path
       hostname: form.hostname,
       region: 900,
       port,
+      platform,
       protocol: empty ? "https" : "http",
       stunPort: 3479,
       updated: checked,
@@ -80,12 +82,14 @@ test.runIf(process.env.HP_TEST_DIY_IMAGE).each(["database", "file", "no ACL path
     expect(statusOf(await publish({}, auditor))).toBe(403);
     expect(statusOf(await publish({ revision: "stale" }))).toBe(409);
     expect(statusOf(await publish({ checked: "1234" }))).toBe(409);
-    expect(await publish({ hostname: "other.example.com", port: "9433" })).toMatchObject({
+    expect(
+      await publish({ hostname: "other.example.com", port: "9433", platform: "mikrotik" }),
+    ).toMatchObject({
       ok: true,
     });
     const after = await load();
     expect(after.observed).toContainEqual(
-      expect.objectContaining({ id: 900, code: "mt-900", servers: 1 }),
+      expect.objectContaining({ id: 900, code: empty ? "mt-900" : "linux-900", servers: 1 }),
     );
     expect(statusOf(await publish({ revision: after.publishRevision }))).not.toBe(200);
     const text = empty ? "" : (await net.api.policy.get()).policy;
@@ -97,6 +101,7 @@ test.runIf(process.env.HP_TEST_DIY_IMAGE).each(["database", "file", "no ACL path
       const map = parse(
         await readFile(path.replace(/config.yaml$/, "headplane-derp-900.yaml"), "utf8"),
       );
+      expect(map.regions[900].regionname).toBe(empty ? "MikroTik 900" : "Linux 900");
       expect(map.regions[900].nodes[0]).toMatchObject({
         hostname: form.hostname,
         derpport: port,
@@ -150,7 +155,7 @@ test("track an unpublished relay on a file policy without exposing or replaying 
   expect(await app.call(action, "/derp", { as, form: track })).toMatchObject({ ok: true });
   const page = await load();
   expect(page.deployments).toMatchObject([
-    { region: 900, hostname: form.hostname, stage: 0, protocol: "http" },
+    { region: 900, hostname: form.hostname, stage: 0, platform: "mikrotik", protocol: "http" },
   ]);
   expect(JSON.stringify(page)).not.toContain(token);
   expect(page.deployments[0]).not.toHaveProperty("tokenHash");
@@ -172,6 +177,19 @@ test("track an unpublished relay on a file policy without exposing or replaying 
   expect((await load()).deployments).toMatchObject([
     { protocol: "https", stage: 0, failed: false, expires: null },
   ]);
+  const linux = { ...form, intent: "track", protocol: "https", platform: "linux" };
+  expect(
+    statusOf(await app.call(action, "/derp", { as, form: { ...linux, platform: "other" } })),
+  ).toBe(400);
+  expect(statusOf(await app.call(action, "/derp", { as, form: { ...linux, token } }))).toBe(400);
+  expect(
+    await app.call(action, "/derp", { as, form: { ...track, protocol: "https" } }),
+  ).toMatchObject({ ok: true });
+  expect(await app.call(action, "/derp", { as, form: linux })).toMatchObject({ ok: true });
+  expect((await load()).deployments).toMatchObject([
+    { platform: "linux", expires: null, stage: 0 },
+  ]);
+  expect(statusOf(await send("1"))).toBe(403);
   expect(
     await app.call(action, "/derp", { as, form: { ...form, intent: "forget" } }),
   ).toMatchObject({ ok: true });

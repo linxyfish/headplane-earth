@@ -11,10 +11,12 @@ export const relayRegistry = "https://docker.aab.icu";
 export const relayRepository = "derper:v1.102.5";
 
 export type RelayProtocol = "https" | "http";
+export type RelayPlatform = "mikrotik" | "linux";
 
 export interface RelayOptions {
   // Only the origin changes. The public DERP endpoint always speaks TLS.
   protocol?: RelayProtocol;
+  platform?: RelayPlatform;
   proxyIp?: string;
   proxyPort?: string;
   proxyInterface?: string;
@@ -63,20 +65,28 @@ export function validProxyPort(value: string) {
   return validPort(value) && value !== "80" && value !== "443";
 }
 
+export function relayRegion(id: string | number, platform: RelayPlatform = "mikrotik") {
+  return platform === "linux"
+    ? { code: "linux-" + id, name: "Linux " + id }
+    : { code: "mt-" + id, name: "MikroTik " + id };
+}
+
 export function buildRelayMap({
   hostname,
   region,
   port = "443",
   stunPort = "3478",
   protocol = "https",
+  platform = "mikrotik",
 }: RelayOptions) {
   if (!validRelayPorts(port, stunPort)) throw new Error("Invalid DERP ports");
   if (!validHostname(hostname, "") || !validRegion(region)) throw new Error("Invalid DERP region");
+  const { code, name } = relayRegion(region, platform);
   return `regions:
   ${region}:
     regionid: ${region}
-    regioncode: mt-${region}
-    regionname: MikroTik ${region}
+    regioncode: ${code}
+    regionname: ${name}
     nodes:
       - name: ${region}a
         regionid: ${region}
@@ -123,6 +133,29 @@ ${check}
       : "",
     source: `remote-image="${relayRepository}" check-certificate=yes`,
   };
+}
+
+// Both images use /derper as their entrypoint. Public ports are mapped on the host.
+export function relayArguments(
+  server: string,
+  hostname: string,
+  protocol: RelayProtocol,
+  port: string,
+) {
+  const http = protocol === "http";
+  const automatic = !http && port === "443";
+  return [
+    "-hostname=" + hostname,
+    ...(http
+      ? []
+      : ["-certmode=" + (automatic ? "letsencrypt" : "manual"), "-certdir=/data/certs"]),
+    "-c=/data/derper.key",
+    http ? "-a=:8080" : "-a=:443",
+    automatic ? "-http-port=80" : "-http-port=-1",
+    "-stun-port=3478",
+    "-verify-client-url=" + server.replace(/\/+$/, "") + "/verify",
+    "-verify-client-url-fail-open=false",
+  ];
 }
 
 export interface InstallProgress {
@@ -191,7 +224,6 @@ export function buildDeployment(options: Deployment, progress?: InstallProgress)
 `
     : "";
   const image = relaySource(options.relay.offline === true, options.mode === "hybrid");
-  const verify = server.replace(/\/+$/, "") + "/verify";
   const automatic = !http && port === "443";
   const ports = [
     http ? ["tcp", proxyPort, "8080"] : ["tcp", port, "443"],
@@ -207,11 +239,7 @@ export function buildDeployment(options: Deployment, progress?: InstallProgress)
     :local hpIdentity ($hpRelayState . "/derper.key")
     :if ([:len [/file/find where name=$hpRelayRoot or name=$hpIdentity]] > 0) do={ :error "Existing DERP data on disk" }
     :if ([:len [/file/find where name=$hpCert]] != 1 || [:len [/file/find where name=$hpPrivate]] != 1) do={ :error ("Upload TLS chain and private key: " . $hpCert . " and " . $hpPrivate) }`;
-  // derper uses TLS on :443 or with manual certificates. -http-port is a redirect listener.
-  const cert = http
-    ? ""
-    : ` -certmode=${automatic ? "letsencrypt" : "manual"} -certdir=/data/certs`;
-  const args = `-hostname=${hostname}${cert} -c=/data/derper.key -a=:${http ? "8080" : "443"} -http-port=${automatic ? "80" : "-1"} -stun-port=3478 -verify-client-url=${verify} -verify-client-url-fail-open=false`;
+  const args = relayArguments(server, hostname, protocol, port).join(" ");
   const rules = ports.map(([proto, incoming, target]) => {
     const restricted = http && proto === "tcp";
     const source = restricted ? ` src-address=${proxyIp}/32` : "";

@@ -17,6 +17,12 @@ import { SwitchField } from "~/components/switch";
 import type { loader as appLoader } from "~/layout/app";
 import type { ActionResult } from "~/utils/form";
 import { useTranslation } from "~/utils/i18n";
+import {
+  buildLinuxScript,
+  linuxRegistry,
+  linuxImage,
+  validLinuxOrigin,
+} from "~/utils/linux-deployment";
 import { privateImage, publicImage, validPeer, validServer, validWan } from "~/utils/mikrotik";
 import {
   buildDeployment,
@@ -31,6 +37,7 @@ import {
   validRegion,
   validRelayServer,
   type Deployment,
+  type RelayPlatform,
 } from "~/utils/mikrotik-deployment";
 
 export function MikroTikDialog({
@@ -73,6 +80,7 @@ export default function MikroTikSetup({ authKey, url }: { authKey: string; url: 
 }
 
 export type RelayFields = {
+  platform?: RelayPlatform;
   protocol?: RelayProtocol;
   hostname: string;
   region: string;
@@ -109,11 +117,14 @@ export function SetupForm({ authKey, url, fixedMode, initial, lockRegion, publis
   const [failed, setFailed] = useState(false);
 
   const [mode, setMode] = useState<Deployment["mode"]>(fixedMode ?? "node");
+  const [platform, setPlatform] = useState<RelayPlatform>(initial?.platform ?? "mikrotik");
+  const linux = fixedMode === "derp" && platform === "linux";
   const [hostname, setHostname] = useState(initial?.hostname ?? "");
   const [protocol, setProtocol] = useState<RelayProtocol>(initial?.protocol ?? "https");
   const http = protocol === "http";
   const [proxyIp, setProxyIp] = useState(initial?.proxyIp ?? "");
   const [proxyPort, setProxyPort] = useState(initial?.proxyPort ?? "8443");
+  const [originPort, setOriginPort] = useState("8080");
   const [proxyInterface, setProxyInterface] = useState("");
   const [customPort, setCustomPort] = useState<string>();
   const port = customPort ?? (http && !initial?.hostname ? "443" : (initial?.port ?? "443"));
@@ -129,13 +140,16 @@ export function SetupForm({ authKey, url, fixedMode, initial, lockRegion, publis
     wan: relayWan,
     offline,
     protocol,
+    platform,
     proxyIp,
-    proxyPort,
+    proxyPort: linux ? originPort : proxyPort,
     proxyInterface,
   };
   const validProxy =
     !http ||
-    (validPeer(proxyIp) && validProxyPort(proxyPort) && validWan(proxyInterface || relayWan));
+    (linux
+      ? validLinuxOrigin(originPort, port)
+      : validPeer(proxyIp) && validProxyPort(proxyPort) && validWan(proxyInterface || relayWan));
   const validMap =
     validHostname(hostname, server) &&
     validRegion(region) &&
@@ -146,10 +160,10 @@ export function SetupForm({ authKey, url, fixedMode, initial, lockRegion, publis
   const ready =
     serverOK &&
     (!withNode || !forward || (validWan(wan) && validPeer(peer))) &&
-    (!withRelay || (validWan(relayWan) && validMap && validProxy));
-  const filename = { node: "headscale.rsc", derp: "derper.rsc", hybrid: "headscale-derper.rsc" }[
-    mode
-  ];
+    (!withRelay || ((linux || validWan(relayWan)) && validMap && validProxy));
+  const filename = linux
+    ? "derper-linux.sh"
+    : { node: "headscale.rsc", derp: "derper.rsc", hybrid: "headscale-derper.rsc" }[mode];
   const modes = [
     { value: "node", label: t("Node", "普通节点") },
     { value: "derp", label: t("DERP relay", "DERP 中继") },
@@ -165,7 +179,7 @@ export function SetupForm({ authKey, url, fixedMode, initial, lockRegion, publis
         direct: forward ? { wan, peer } : undefined,
       };
       const progress =
-        tracking && mode === "derp" && remember && callback && report && !map
+        tracking && !linux && mode === "derp" && remember && callback && report && !map
           ? {
               url: callback,
               token: Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) =>
@@ -175,10 +189,12 @@ export function SetupForm({ authKey, url, fixedMode, initial, lockRegion, publis
           : undefined;
       const script = map
         ? buildRelayMap(relay)
-        : buildDeployment(
-            mode === "derp" ? { mode, server, relay } : { ...client, mode, relay },
-            progress,
-          );
+        : linux
+          ? buildLinuxScript({ server, ...relay })
+          : buildDeployment(
+              mode === "derp" ? { mode, server, relay } : { ...client, mode, relay },
+              progress,
+            );
       const link = document.createElement("a");
       link.download = map ? `derp-${region}.yaml` : filename;
       link.href = URL.createObjectURL(new Blob([script], { type: "text/plain;charset=utf-8" }));
@@ -188,6 +204,7 @@ export function SetupForm({ authKey, url, fixedMode, initial, lockRegion, publis
           void tracker.submit(
             {
               intent: "track",
+              platform,
               protocol,
               hostname,
               region,
@@ -230,6 +247,30 @@ export function SetupForm({ authKey, url, fixedMode, initial, lockRegion, publis
           ))}
         </fieldset>
       )}
+      {fixedMode && (
+        <fieldset className="bg-subtle grid grid-cols-2 gap-1 rounded-lg p-1">
+          <legend className="sr-only">{t("DERP platform", "DERP 平台")}</legend>
+          {(["mikrotik", "linux"] as const).map((value) => (
+            <label
+              key={value}
+              className="text-muted has-checked:bg-raised has-checked:text-fg relative flex min-h-11 cursor-pointer items-center justify-center rounded-md px-1 text-center font-medium has-checked:shadow-sm has-focus-visible:ring-2"
+            >
+              <input
+                className="sr-only"
+                type="radio"
+                name="derp-platform"
+                value={value}
+                checked={platform === value}
+                onChange={() => {
+                  setPlatform(value);
+                  setFailed(false);
+                }}
+              />
+              {value === "linux" ? "Linux Docker" : "MikroTik RouterOS"}
+            </label>
+          ))}
+        </fieldset>
+      )}
       <p className="text-muted">
         {mode === "node"
           ? t(
@@ -247,7 +288,11 @@ export function SetupForm({ authKey, url, fixedMode, initial, lockRegion, publis
               )}
       </p>
       <Input
-        label={t("Headscale URL reachable from the router", "路由器可访问的 Headscale 地址")}
+        label={
+          linux
+            ? t("Headscale URL reachable from Linux", "Linux 可访问的 Headscale 地址")
+            : t("Headscale URL reachable from the router", "路由器可访问的 Headscale 地址")
+        }
         value={server}
         onChange={setServer}
         invalid={!serverOK}
@@ -296,15 +341,30 @@ export function SetupForm({ authKey, url, fixedMode, initial, lockRegion, publis
               "请填写独立于 Headscale 的域名，不含协议和端口。",
             )}
           />
-          <div className="grid grid-cols-2 gap-3">
-            <Input
-              label={t("DERP WAN interface", "中继 WAN 接口")}
-              placeholder="ether1"
-              value={relayWan}
-              onChange={setRelayWan}
-              invalid={!!relayWan && !validWan(relayWan)}
-              errorMessage={t("Check the interface name.", "请检查接口名。")}
-            />
+          <div className={linux && !http ? "grid" : "grid grid-cols-2 gap-3"}>
+            {!linux && (
+              <Input
+                label={t("DERP WAN interface", "中继 WAN 接口")}
+                placeholder="ether1"
+                value={relayWan}
+                onChange={setRelayWan}
+                invalid={!!relayWan && !validWan(relayWan)}
+                errorMessage={t("Check the interface name.", "请检查接口名。")}
+              />
+            )}
+            {linux && http && (
+              <Input
+                label={t("Local HTTP port", "本机回源端口")}
+                inputMode="numeric"
+                value={originPort}
+                onChange={setOriginPort}
+                invalid={!validLinuxOrigin(originPort, port)}
+                errorMessage={t(
+                  "Choose a different port from 1–65535 excluding 80 and 443.",
+                  "请用 1–65535，避开 80、443 和公网 TCP 端口。",
+                )}
+              />
+            )}
             <Input
               disabled={lockRegion}
               label={
@@ -338,7 +398,7 @@ export function SetupForm({ authKey, url, fixedMode, initial, lockRegion, publis
               )}
             />
           </div>
-          {http && (
+          {http && !linux && (
             <>
               <div className="grid grid-cols-2 gap-3">
                 <Input
@@ -374,7 +434,7 @@ export function SetupForm({ authKey, url, fixedMode, initial, lockRegion, publis
               />
             </>
           )}
-          {validRelayPorts(port, stunPort, mode === "hybrid") && (
+          {!linux && validRelayPorts(port, stunPort, mode === "hybrid") && (
             <Callout variant="warning">
               {http ? (
                 t(
@@ -412,35 +472,80 @@ export function SetupForm({ authKey, url, fixedMode, initial, lockRegion, publis
               </span>
             </Callout>
           )}
-          <SwitchField
-            label={t("Use a local DERP archive", "使用本地 DERP 镜像包")}
-            checked={offline}
-            onCheckedChange={setOffline}
-            description={
-              offline ? (
-                t(
-                  "Upload the matching derper-<arch>.tar from the v1.102.5 bundle to Files.",
-                  "将 v1.102.5 套件中对应架构的 derper-<架构>.tar 上传至 Files 根目录。",
-                )
-              ) : (
-                <code className="break-all">
-                  {relayRegistry}/{relayRepository}
-                </code>
-              )
-            }
-          />
-          {!offline && (
-            <p className="text-muted">
-              {mode === "hybrid"
-                ? t(
-                    "For a new node, start with the client registry. When prompted, switch Container → Config to the registry above and set read-only credentials in a second window. Return to Terminal and press Enter.",
-                    "新装节点先使用客户端仓库。终端提示后，在另一窗口将 Container → Config 切换到上方私库并填写只读凭据，回到终端按回车继续。",
+          {linux ? (
+            validRelayPorts(port, stunPort) && (
+              <Callout variant="warning">
+                {http ? (
+                  t(
+                    `Serve HTTPS on TCP ${port} with a proxy on this host. Forward HTTP/1.1 with Upgrade to http://127.0.0.1:${validLinuxOrigin(originPort, port) ? originPort : "…"}.`,
+                    `本机代理在公网 TCP ${port} 提供 HTTPS，保留 HTTP/1.1 Upgrade，转发至 http://127.0.0.1:${validLinuxOrigin(originPort, port) ? originPort : "…"}。`,
                   )
-                : t(
-                    "In RouterOS Container → Config, set Registry URL to https://docker.aab.icu and enter read-only credentials. No archive upload is needed.",
-                    "在路由器的 Container → Config 将 Registry URL 设为 https://docker.aab.icu，填写只读凭据。无需上传镜像包。",
+                ) : port === "443" ? (
+                  t(
+                    "Point DNS to this host and open TCP 80 and 443 for automatic TLS.",
+                    "将域名解析到本机，放行 TCP 80 和 443 自动签发证书。",
+                  )
+                ) : (
+                  <>
+                    {t(
+                      `Open TCP ${port}. Before starting, put the full chain and private key in `,
+                      `放行 TCP ${port}。启动前，将完整证书链和私钥放入 `,
+                    )}
+                    <code className="break-all">
+                      /var/lib/headplane-derp/{validRegion(region) ? region : "…"}/certs/
+                    </code>
+                    {t(" as ", "，分别命名为 ")}
+                    <code className="break-all">
+                      {validHostname(hostname, server) ? hostname : "derp.example.com"}.crt
+                    </code>
+                    {t(" and ", " 和 ")}
+                    <code className="break-all">
+                      {validHostname(hostname, server) ? hostname : "derp.example.com"}.key
+                    </code>
+                    {t(". Restart after renewal.", "。续期后重启容器。")}
+                  </>
+                )}
+                <span className="mt-1 block">
+                  {t(
+                    `Allow UDP ${stunPort} directly to this host for STUN.`,
+                    `STUN 需要将 UDP ${stunPort} 直接放行到本机。`,
                   )}
-            </p>
+                </span>
+              </Callout>
+            )
+          ) : (
+            <>
+              <SwitchField
+                label={t("Use a local DERP archive", "使用本地 DERP 镜像包")}
+                checked={offline}
+                onCheckedChange={setOffline}
+                description={
+                  offline ? (
+                    t(
+                      "Upload the matching derper-<arch>.tar from the v1.102.5 bundle to Files.",
+                      "将 v1.102.5 套件中对应架构的 derper-<架构>.tar 上传至 Files 根目录。",
+                    )
+                  ) : (
+                    <code className="break-all">
+                      {relayRegistry}/{relayRepository}
+                    </code>
+                  )
+                }
+              />
+              {!offline && (
+                <p className="text-muted">
+                  {mode === "hybrid"
+                    ? t(
+                        "For a new node, start with the client registry. When prompted, switch Container → Config to the registry above and set read-only credentials in a second window. Return to Terminal and press Enter.",
+                        "新装节点先使用客户端仓库。终端提示后，在另一窗口将 Container → Config 切换到上方私库并填写只读凭据，回到终端按回车继续。",
+                      )
+                    : t(
+                        "In RouterOS Container → Config, set Registry URL to https://docker.aab.icu and enter read-only credentials. No archive upload is needed.",
+                        "在路由器的 Container → Config 将 Registry URL 设为 https://docker.aab.icu，填写只读凭据。无需上传镜像包。",
+                      )}
+                </p>
+              )}
+            </>
           )}
           <p className="text-muted">
             {t(
@@ -560,6 +665,7 @@ export function SetupForm({ authKey, url, fixedMode, initial, lockRegion, publis
             )}
           />
           {mode === "derp" &&
+            !linux &&
             remember &&
             (callback ? (
               <SwitchField
@@ -636,14 +742,32 @@ export function SetupForm({ authKey, url, fixedMode, initial, lockRegion, publis
           )}
         </Callout>
       )}
-      <p className="text-muted">
-        {t(
-          "Enable containers, upload the script to Files, then run in Terminal. Storage is selected automatically.",
-          "启用容器，将脚本上传到 Files 根目录，在终端执行下方命令。脚本会自动选盘。",
-        )}
-      </p>
-      <CodeBlock>{`/import file-name=${filename}`}</CodeBlock>
-      {withRelay && publish && validMap && publish({ hostname, region, port, stunPort, protocol })}
+      {linux ? (
+        <>
+          <p className="text-muted break-words">
+            {t(
+              "Upload the script to a Linux host with Docker. Sign in with read-only access if needed to pull ",
+              "将脚本上传到已安装 Docker 的 Linux 主机。如需拉取权限，请用只读账号登录镜像仓库。镜像为 ",
+            )}
+            <code className="break-all">{linuxImage}</code>
+          </p>
+          <CodeBlock className="whitespace-pre-wrap">{`sudo docker login ${linuxRegistry}\nsudo bash ${filename}`}</CodeBlock>
+        </>
+      ) : (
+        <>
+          <p className="text-muted">
+            {t(
+              "Enable containers, upload the script to Files, then run in Terminal. Storage is selected automatically.",
+              "启用容器，将脚本上传到 Files 根目录，在终端执行下方命令。脚本会自动选盘。",
+            )}
+          </p>
+          <CodeBlock>{`/import file-name=${filename}`}</CodeBlock>
+        </>
+      )}
+      {withRelay &&
+        publish &&
+        validMap &&
+        publish({ platform, hostname, region, port, stunPort, protocol })}
       {withRelay && !publish && (
         <p className="text-muted">
           {t(

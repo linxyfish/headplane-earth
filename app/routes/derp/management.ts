@@ -32,7 +32,7 @@ import {
   type Region,
 } from "~/utils/derp-policy";
 import { ok } from "~/utils/form";
-import { buildRelayMap } from "~/utils/mikrotik-deployment";
+import { buildRelayMap, relayRegion } from "~/utils/mikrotik-deployment";
 
 import type { Route } from "./+types/overview";
 
@@ -193,8 +193,10 @@ const port = v.pipe(
   v.transform(Number),
   v.maxValue(65535),
 );
+const platformField = v.picklist(["mikrotik", "linux"]);
 const fields = {
   ...target,
+  platform: v.optional(platformField),
   hostname: v.string(),
   port: v.pipe(
     port,
@@ -248,6 +250,7 @@ async function save(
         port,
         stunPort,
         canPort80: protocol === "https" && port === 443,
+        platform: row.platform,
         revision,
       };
       if (change.mode === "file") {
@@ -263,6 +266,7 @@ async function save(
           stunPort: String(stunPort),
           wan: "",
           protocol,
+          platform: create.platform,
         });
         await context.get(headscaleConfigContext).addRegionFile({
           region,
@@ -275,7 +279,10 @@ async function save(
             return (
               typeof report !== "string" &&
               report.regions.some(
-                (r) => r.id === region && r.code === "mt-" + region && r.servers === 1,
+                (r) =>
+                  r.id === region &&
+                  r.code === relayRegion(region, row.platform).code &&
+                  r.servers === 1,
               )
             );
           },
@@ -311,12 +318,16 @@ type Endpoint = v.InferOutput<v.ObjectSchema<typeof endpoint, undefined>>;
 
 async function record(
   context: Readonly<RouterContextProvider>,
-  input: Endpoint,
+  input: Endpoint & {
+    token?: string;
+    protocol?: "http" | "https";
+    platform?: typeof table.$inferSelect.platform;
+  },
   intent: "track" | "check" | "forget",
-  token?: string,
-  protocol?: "http" | "https",
 ) {
-  const { hostname, region, port, stunPort } = input;
+  const { hostname, region, port, stunPort, token, protocol, platform } = input;
+  if (token && platform === "linux")
+    throw new ActionError("Only RouterOS installers can report progress.");
   const id = [region, hostname, port, stunPort].join(":");
   const db = context.get(dbContext);
   if (context.get(derpWriteContext).pending)
@@ -338,21 +349,38 @@ async function record(
     : {};
   try {
     db.transaction((tx) => {
-      const rows = tx.select({ id: table.id, protocol: table.protocol }).from(table).all();
+      const rows = tx
+        .select({ id: table.id, protocol: table.protocol, platform: table.platform })
+        .from(table)
+        .all();
       const current = rows.find((row) => row.id === id);
       if (rows.length >= 100 && !current)
         throw new ActionError("Remove an old deployment before adding another.");
-      const changed = protocol && current && current.protocol !== protocol;
+      const changed =
+        current &&
+        ((protocol && current.protocol !== protocol) ||
+          (platform && current.platform !== platform));
       const reset = changed
         ? { checked: null, result: null, tokenHash: null, expires: null, stage: 0, failed: false }
         : {};
       tx.insert(table)
-        .values({ id, hostname, region, port, stunPort, protocol, updated: now, ...install })
+        .values({
+          id,
+          hostname,
+          region,
+          port,
+          stunPort,
+          protocol,
+          platform,
+          updated: now,
+          ...install,
+        })
         .onConflictDoUpdate({
           target: table.id,
           set: {
             updated: now,
             ...(protocol ? { protocol } : {}),
+            ...(platform ? { platform } : {}),
             ...reset,
             ...install,
             ...(intent === "check" ? { checked: null, result: null } : {}),
@@ -407,12 +435,16 @@ export const action = createAction({
     track: {
       fields: {
         ...endpoint,
+        platform: v.optional(platformField, "mikrotik"),
         protocol: v.optional(v.picklist(["http", "https"])),
         token: v.optional(v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/))),
       },
-      handler: (input, { context }) => record(context, input, "track", input.token, input.protocol),
+      handler: (input, { context }) => record(context, input, "track"),
     },
-    check: { fields: endpoint, handler: (input, { context }) => record(context, input, "check") },
+    check: {
+      fields: { ...endpoint, platform: v.optional(platformField) },
+      handler: (input, { context }) => record(context, input, "check"),
+    },
     forget: { fields: endpoint, handler: (input, { context }) => record(context, input, "forget") },
     create: {
       fields,

@@ -13,10 +13,11 @@ import ActionDialog from "~/components/action-dialog";
 import Button from "~/components/button";
 import Callout from "~/components/callout";
 import Input from "~/components/input";
+import Select from "~/components/select";
 import { checkedRelay, validDerpHost } from "~/utils/derp-policy";
 import type { ActionResult } from "~/utils/form";
 import { useTranslation } from "~/utils/i18n";
-import { validRegion, validRelayPorts } from "~/utils/mikrotik-deployment";
+import { relayRegion, validRegion, validRelayPorts } from "~/utils/mikrotik-deployment";
 
 import type { Route } from "./+types/overview";
 
@@ -114,39 +115,41 @@ function Milestones({ data, row }: { data: Data; row: RecordRow }) {
   };
   return (
     <ol className="divide-line divide-y text-base">
-      <Step
-        label="RouterOS"
-        status={row.failed ? "error" : expired ? "warning" : row.stage === 5 ? "ok" : "pending"}
-      >
-        {row.stage === 0 && !row.expires ? (
-          t(
-            "No installer report. Check existing relays directly.",
-            "无安装回报。已安装的中继可以直接自检。",
-          )
-        ) : (
-          <>
-            {row.stage}/5 · {stages[row.stage]}{" "}
-            {row.failed && t("failed. " + hints[row.stage], "失败。" + hints[row.stage])}
-            {expired &&
-              t(
-                " · Reporting expired. Check the router terminal.",
-                " · 回传已过期，请查看路由器终端。",
-              )}
-            {row.stage === 0 &&
-              !expired &&
-              t(
-                " · Verify HTTPS access to Headplane.",
-                " · 若导入后仍无回报，请检查路由器能否通过 HTTPS 访问 Headplane。",
-              )}
-            {row.stage === 5 &&
-              !row.failed &&
-              t(
-                " · Verify public reachability separately.",
-                " · 导入时容器已启动，公网状态请以自检为准。",
-              )}
-          </>
-        )}
-      </Step>
+      {row.platform === "mikrotik" && (
+        <Step
+          label="RouterOS"
+          status={row.failed ? "error" : expired ? "warning" : row.stage === 5 ? "ok" : "pending"}
+        >
+          {row.stage === 0 && !row.expires ? (
+            t(
+              "No installer report. Check existing relays directly.",
+              "无安装回报。已安装的中继可以直接自检。",
+            )
+          ) : (
+            <>
+              {row.stage}/5 · {stages[row.stage]}{" "}
+              {row.failed && t("failed. " + hints[row.stage], "失败。" + hints[row.stage])}
+              {expired &&
+                t(
+                  " · Reporting expired. Check the router terminal.",
+                  " · 回传已过期，请查看路由器终端。",
+                )}
+              {row.stage === 0 &&
+                !expired &&
+                t(
+                  " · Verify HTTPS access to Headplane.",
+                  " · 若导入后仍无回报，请检查路由器能否通过 HTTPS 访问 Headplane。",
+                )}
+              {row.stage === 5 &&
+                !row.failed &&
+                t(
+                  " · Verify public reachability separately.",
+                  " · 导入时容器已启动，公网状态请以自检为准。",
+                )}
+            </>
+          )}
+        </Step>
+      )}
       {row.result ? (
         (Object.keys(titles) as (keyof typeof titles)[]).map((key) => {
           const item = row.result![key];
@@ -245,7 +248,7 @@ function PublishChecked({ data, row, busy }: { data: Data; row: RecordRow; busy:
   if (occupied) {
     if (
       occupied.source === "reported" &&
-      occupied.code === "mt-" + row.region &&
+      occupied.code === relayRegion(row.region, row.platform).code &&
       occupied.servers === 1
     )
       return hint(t("Region ID is in the live map.", "区域编号已收录到 DERP Map。"));
@@ -269,7 +272,9 @@ function PublishChecked({ data, row, busy }: { data: Data; row: RecordRow; busy:
     );
   if (
     data.regions.some(
-      (r) => r.code.toLowerCase() === "mt-" + row.region || r.hostname === row.hostname,
+      (r) =>
+        r.code.toLowerCase() === relayRegion(row.region, row.platform).code ||
+        r.hostname === row.hostname,
     )
   )
     return hint(t("Hostname or region code already in use.", "域名或区域代码已占用。"));
@@ -357,6 +362,7 @@ export default function Diagnostics({
   const [port, setPort] = useState("8443");
   const [stunPort, setStunPort] = useState("3478");
   const [region, setRegion] = useState("900");
+  const [platform, setPlatform] = useState<RecordRow["platform"]>("mikrotik");
   const [adding, setAdding] = useState(false);
   const busy = check.state !== "idle";
   const running = data.deployments.some((row) => row.expires && row.expires > data.refreshed);
@@ -372,7 +378,7 @@ export default function Diagnostics({
   }, [busy, refresh, running]);
   const valid =
     validDerpHost(hostname, data.url) && validRelayPorts(port, stunPort) && validRegion(region);
-  function run(target: ReturnType<typeof values>) {
+  function run(target: ReturnType<typeof values> & { platform?: RecordRow["platform"] }) {
     void check.submit({ ...target, intent: "check" }, { method: "post" });
   }
   const known = data.regions.filter((r) => r.hostname);
@@ -407,7 +413,7 @@ export default function Diagnostics({
           className="bg-surface border-line mb-3 rounded-lg border p-4"
           onSubmit={(e) => {
             e.preventDefault();
-            if (valid && !busy) run({ hostname, region, port, stunPort });
+            if (valid && !busy) run({ hostname, region, port, stunPort, platform });
           }}
         >
           <p className="mb-4 text-base">
@@ -424,6 +430,7 @@ export default function Diagnostics({
                   type="button"
                   className="min-h-11 max-w-full"
                   onClick={() => {
+                    setPlatform(r.code === relayRegion(r.id, "linux").code ? "linux" : "mikrotik");
                     setHostname(r.hostname!);
                     setRegion(String(r.id));
                     setPort(String(r.port));
@@ -437,7 +444,7 @@ export default function Diagnostics({
               ))}
             </div>
           )}
-          <div className="grid grid-cols-3 items-end gap-3 lg:grid-cols-[minmax(12rem,1fr)_7rem_7rem_7rem_auto]">
+          <div className="grid grid-cols-3 items-end gap-3 lg:grid-cols-[minmax(9rem,1fr)_9rem_6rem_6rem_6rem_auto]">
             <Input
               label={t("Public relay hostname", "中继公网域名")}
               className="col-span-3 min-w-0 lg:col-span-1"
@@ -445,6 +452,16 @@ export default function Diagnostics({
               value={hostname}
               onChange={(s) => setHostname(s.toLowerCase().trim())}
               invalid={!!hostname && !validDerpHost(hostname, data.url)}
+            />
+            <Select
+              label={t("Platform", "部署平台")}
+              className="col-span-3 min-w-0 lg:col-span-1"
+              items={[
+                { value: "mikrotik", label: "MikroTik" },
+                { value: "linux", label: "Linux Docker" },
+              ]}
+              value={platform}
+              onValueChange={(value) => setPlatform(value === "linux" ? "linux" : "mikrotik")}
             />
             <Input
               label={t("Region ID", "区域 ID")}
@@ -537,7 +554,8 @@ export default function Diagnostics({
                   {row.hostname} · #{row.region}
                 </h3>
                 <p className="text-muted mt-1 text-sm">
-                  TCP {row.port} · UDP {row.stunPort}{" "}
+                  {row.platform === "linux" ? "Linux Docker" : "MikroTik RouterOS"} · TCP {row.port}{" "}
+                  · UDP {row.stunPort}{" "}
                   {row.protocol === "http" && <> · {t("HTTP via proxy", "HTTP 回源")}</>}
                   {row.checked && (
                     <time suppressHydrationWarning>
@@ -579,8 +597,8 @@ export default function Diagnostics({
                 <ActionDialog
                   title={t("Stop tracking?", "停止跟踪？")}
                   description={t(
-                    "Delete this record and invalidate installer reports. Policy and router settings stay unchanged.",
-                    "删除此跟踪记录并停止接收安装进度。策略和路由器配置保持不变。",
+                    "Delete this record and invalidate installer reports. The policy and relay stay unchanged.",
+                    "删除此跟踪记录并停止接收安装进度。策略和中继配置保持不变。",
                   )}
                   fields={values(row)}
                   intent="forget"

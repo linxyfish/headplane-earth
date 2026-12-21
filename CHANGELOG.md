@@ -7,6 +7,8 @@
 
 ## Changes
 
+- In Machines → DERP management, choose Linux Docker to download a relay installer and region YAML, check the public endpoint and publish it with a Linux region name. Choose direct HTTPS or a local reverse proxy.
+
 - Edit notification destinations, subscriptions and templates in dialogs from their cards. Preview a test before sending it and see the DERP region in connection change alerts.
 - Send iPhone alerts through Bark. Paste an api.day.app push URL to import its device key, group and history lifetime, then preview and test an event template.
 - Configure bank and Telegram notification destinations in Settings, send a test message, and manage reusable plain-text templates with validated variables.
@@ -38,7 +40,7 @@
 
 ## Fixes
 
-- Require two consecutive peer-probe results before sending connection path notifications, preventing transient DERP and direct-path flips from creating repeated alerts. Stable path changes are summarized every five minutes and repeated changes for one device pair are collapsed.
+- Require two consecutive peer-probe results before sending connection path notifications, preventing transient DERP and direct-path flips from creating repeated alerts. Stable path changes are summarized every five minutes by default and repeated changes for one device pair are collapsed. Each destination can choose a longer summary window, report only direct-to-relay degradation and pause path summaries during quiet hours. Delivery retries once after a transient failure, while separate destinations keep independent queues.
 
 - DERP checks now recognize public IPv4 addresses returned in IPv4-mapped IPv6 form by dual-stack STUN servers. Private addresses still trigger a warning.
 
