@@ -90,12 +90,14 @@ export function createAutoProbes(enabled: boolean, api?: HeadscaleClient) {
           try {
             const p = await api.nodes.ping(a.id, b.id, signal);
             if (signal.aborted) return;
+            const region = report.regions.find((r) => r.id === p.derpRegionId);
             rows.set(key, {
               sourceKey: a.nodeKey,
               targetKey: b.nodeKey,
               probeMs: p.latencyMs,
               path: p.path === "peer-relay" ? "peer" : p.path,
               regionId: p.derpRegionId,
+              derpName: region?.name.trim() || region?.code.trim(),
               observedAt: p.measuredAt,
             });
           } catch (error) {

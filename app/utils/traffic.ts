@@ -37,7 +37,11 @@ interface Device {
   expired: boolean;
 }
 type ByteRow = v.InferOutput<typeof sample> & { regionId?: number; probeMs?: never };
-export type ProbeRow = Omit<ByteRow, "bytes" | "probeMs"> & { probeMs: number; bytes?: never };
+export type ProbeRow = Omit<ByteRow, "bytes" | "probeMs"> & {
+  probeMs: number;
+  derpName?: string;
+  bytes?: never;
+};
 export type ProbeSnapshot = {
   status:
     | "off"

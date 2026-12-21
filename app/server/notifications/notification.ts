@@ -1,5 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 
+import { and, eq, or, sql } from "drizzle-orm";
 import type { NodeSQLiteDatabase } from "drizzle-orm/node-sqlite";
 
 import { defaultNotificationTemplates } from "~/utils/notification-templates";
@@ -52,6 +53,32 @@ export function ensureNotificationTemplates(db: NotificationDb) {
   db.insert(notificationTemplates)
     .values(defaultNotificationTemplates.map((t) => ({ ...t, createdAt: now, updatedAt: now })))
     .onConflictDoNothing()
+    .run();
+  // Only upgrade the exact starter body. Keep custom messages and other settings intact.
+  const path = defaultNotificationTemplates.find((t) => t.id === "default-connection-changed")!;
+  const oldTitle = "连接方式变化：{{machine}} → {{target_machine}}";
+  db.update(notificationTemplates)
+    .set({
+      title: sql`case when ${notificationTemplates.title} = ${oldTitle} then ${path.title} else ${notificationTemplates.title} end`,
+      body: path.body,
+      updatedAt: now,
+    })
+    .where(
+      and(
+        eq(notificationTemplates.id, path.id),
+        eq(notificationTemplates.event, path.event),
+        or(
+          eq(
+            notificationTemplates.body,
+            "地址：{{machine_ip}} → {{target_ip}}\n路径：{{previous_path}} → {{current_path}}\n时间：{{time}}",
+          ),
+          eq(
+            notificationTemplates.body,
+            "地址：{{machine_ip}} → {{target_ip}}\n路径：{{previous_path}} → {{current_path}}\nDERP 中转：{{derp_name}}\n时间：{{time}}",
+          ),
+        ),
+      ),
+    )
     .run();
 }
 export async function sendNotification(

@@ -7,6 +7,7 @@
 
 ## Changes
 
+- Edit notification destinations, subscriptions and templates in dialogs from their cards. Preview a test before sending it and see the DERP region in connection change alerts.
 - Send iPhone alerts through Bark. Paste an api.day.app push URL to import its device key, group and history lifetime, then preview and test an event template.
 - Configure bank and Telegram notification destinations in Settings, send a test message, and manage reusable plain-text templates with validated variables.
 - Subscribe tested destinations to offline, recovery and connection path changes. Preview event examples and see which destinations use each template.
@@ -36,6 +37,8 @@
 - The optional `update-headplane.sh` script checks for a new image on the configured Compose tag and updates Headplane without restarting Headscale.
 
 ## Fixes
+
+- Require two consecutive peer-probe results before sending connection path notifications, preventing transient DERP and direct-path flips from creating repeated alerts. Stable path changes are summarized every five minutes and repeated changes for one device pair are collapsed.
 
 - DERP checks now recognize public IPv4 addresses returned in IPv4-mapped IPv6 form by dual-stack STUN servers. Private addresses still trigger a warning.
 

@@ -1,9 +1,11 @@
 import { asc } from "drizzle-orm";
-import { useState, useEffect } from "react";
+import { Bell, FileText, Pencil, Plus, Send, Smartphone, Webhook, X } from "lucide-react";
+import { useCallback, useState, useEffect, type ReactElement, type ReactNode } from "react";
 import { useFetcher } from "react-router";
 
 import Button from "~/components/button";
 import Callout from "~/components/callout";
+import { Dialog, DialogClose, DialogTitle } from "~/components/dialog";
 import { controlClass } from "~/components/field";
 import Input from "~/components/input";
 import PageHeader from "~/components/page-header";
@@ -75,7 +77,8 @@ function useEventLabel() {
   const labels: Record<string, string> = {
     "machine.offline": t("Machine offline", "设备离线"),
     "machine.online": t("Back online", "设备恢复在线"),
-    "connection.changed": t("Connection changed", "连接方式变化"),
+    "connection.changed": t("Path changes (5 min)", "连接方式变化（5 分钟汇总）"),
+    "machine.status": t("Machine status", "设备状态变化"),
     test: t("Test message", "测试消息"),
   };
   return (event: string) => labels[event] ?? event;
@@ -118,8 +121,11 @@ function Remove({ id, kind }: { id: string; kind: "template" | "destination" }) 
 }
 export default function Page({ loaderData: data }: Route.ComponentProps) {
   const { t } = useTranslation();
-  const [choice, setChoice] = useState("default-machine-offline");
-  const selected = data.templates.find((item) => item.id === choice);
+  const label = useEventLabel();
+  const addDestination = t("Add destination", "新增通知对象");
+  const addTemplate = t("New template", "新增模板");
+  const edit = t("Edit", "编辑");
+  const subscriptions = t("Subscriptions", "自动通知");
   return (
     <>
       <PageHeader
@@ -145,73 +151,233 @@ export default function Page({ loaderData: data }: Route.ComponentProps) {
           )}
         </Callout>
       ) : null}
-      <h3 className="mb-3 font-semibold">{t("Destinations", "通知对象")}</h3>
-      <div className="divide-line border-line divide-y border-y">
-        {data.destinations.map((dest) => (
-          <div className="space-y-4 py-5" key={dest.id}>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h4 className="font-medium wrap-anywhere">
-                {dest.name} ·{" "}
-                {dest.type === "tg" ? "Telegram" : dest.type === "bark" ? "Bark" : "bank"}
-              </h4>
-              <span className="text-muted text-sm">
-                {!dest.enabled
-                  ? t("Paused", "已暂停")
-                  : dest.tested
-                    ? t("Test accepted", "测试已通过")
-                    : t("Test required", "待测试")}
-              </span>
-            </div>
-            <details>
-              <summary className="focus-ring text-muted cursor-pointer text-sm leading-10">
-                {t("Edit destination", "编辑通知对象")}
-              </summary>
-              <DestinationEditor destination={dest} />
-            </details>
-            <Delivery destination={dest} templates={data.templates} />
-          </div>
-        ))}
-        <details className="py-2" open={!data.destinations.length}>
-          <summary className="focus-ring cursor-pointer text-sm leading-11 font-medium">
-            {t("Add destination", "新增通知对象")}
-          </summary>
-          <DestinationEditor key={data.destinations.length} />
-        </details>
-      </div>
-      <div className="mt-8 flex flex-wrap items-center justify-between gap-3">
-        <h3 className="font-semibold">{t("Message templates", "消息模板")}</h3>
-        <Button className="min-h-11" onClick={() => setChoice("")}>
-          {t("New template", "新增模板")}
-        </Button>
-      </div>
-      <label className={cn(field, "my-4")}>
-        {t("Edit template", "选择模板")}
-        <select
-          className={selectClass}
-          value={selected?.id ?? ""}
-          onChange={(e) => setChoice(e.target.value)}
-        >
-          <option value="">{t("New template", "新模板")}</option>
+      <section>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+          <h3 className="font-semibold">{t("Destinations", "通知对象")}</h3>
+          <SettingsDialog
+            title={addDestination}
+            trigger={
+              <Button className="min-h-11" variant="primary">
+                <Plus className="size-4" />
+                {addDestination}
+              </Button>
+            }
+          >
+            {(close) => <DestinationEditor close={close} />}
+          </SettingsDialog>
+        </div>
+        {!data.destinations.length && (
+          <p className="border-line text-muted rounded-lg border border-dashed p-5 text-sm">
+            {t(
+              "Add a Telegram, Bark or bank Webhook destination to start testing.",
+              "添加 Telegram、Bark 或 bank Webhook 通知对象后，即可测试消息。",
+            )}
+          </p>
+        )}
+        <div className={cards}>
+          {data.destinations.map((dest) => {
+            const Icon = dest.type === "tg" ? Send : dest.type === "bark" ? Smartphone : Webhook;
+            const subscribed = events.filter((event) => dest.subscriptions[event]);
+            return (
+              <article key={dest.id} className={card}>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <h4 className="font-semibold wrap-anywhere">{dest.name}</h4>
+                    <p className="text-muted mt-1 flex items-center gap-1.5 text-sm">
+                      <Icon className="size-4" />
+                      {channel(dest.type)}
+                    </p>
+                  </div>
+                  <Status enabled={dest.enabled} tested={dest.tested} />
+                </div>
+                <p className="text-muted text-sm wrap-anywhere">
+                  {subscribed.length
+                    ? subscribed.map(label).join(t(", ", "、"))
+                    : dest.tested
+                      ? t("No events selected", "尚未订阅事件")
+                      : t("Test to enable subscriptions", "测试通过后可设置自动通知")}
+                </p>
+                <div className={actions}>
+                  <SettingsDialog
+                    title={t("Edit destination", "编辑通知对象")}
+                    trigger={
+                      <Button className="min-h-11" variant="ghost">
+                        <Pencil className="size-4" />
+                        {edit}
+                      </Button>
+                    }
+                  >
+                    {(close) => <DestinationEditor destination={dest} close={close} />}
+                  </SettingsDialog>
+                  {dest.tested && (
+                    <SettingsDialog
+                      title={subscriptions + " · " + dest.name}
+                      trigger={
+                        <Button className="min-h-11" variant="ghost">
+                          <Bell className="size-4" />
+                          {subscriptions}
+                        </Button>
+                      }
+                    >
+                      {(close) => (
+                        <Subscriptions
+                          destination={dest}
+                          templates={data.templates}
+                          close={close}
+                        />
+                      )}
+                    </SettingsDialog>
+                  )}
+                  <TestDialog data={data} destination={dest} />
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      </section>
+      <section className="mt-8">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+          <h3 className="font-semibold">{t("Message templates", "消息模板")}</h3>
+          <SettingsDialog
+            title={addTemplate}
+            trigger={
+              <Button className="min-h-11">
+                <Plus className="size-4" />
+                {addTemplate}
+              </Button>
+            }
+          >
+            {(close) => <TemplateEditor data={data} close={close} />}
+          </SettingsDialog>
+        </div>
+        <div className={cards}>
           {data.templates.map((item) => (
-            <option key={item.id} value={item.id}>
-              {item.name} · {item.event}
-            </option>
+            <article key={item.id} className={card}>
+              <div className="flex items-start justify-between gap-2">
+                <h4 className="font-semibold wrap-anywhere">{item.name}</h4>
+                <Status enabled={item.enabled} />
+              </div>
+              <p className="text-muted flex items-start gap-1.5 text-sm wrap-anywhere">
+                <FileText className="mt-0.5 size-4 shrink-0" />
+                {automatic(item.event)
+                  ? label(item.event) + " · " + item.event
+                  : t("Manual test", "手动测试") + " · " + item.event}
+              </p>
+              <div className={actions}>
+                <SettingsDialog
+                  title={t("Edit template", "编辑模板")}
+                  trigger={
+                    <Button className="min-h-11" variant="ghost">
+                      <Pencil className="size-4" />
+                      {edit}
+                    </Button>
+                  }
+                >
+                  {(close) => <TemplateEditor item={item} data={data} close={close} />}
+                </SettingsDialog>
+                <TestDialog data={data} template={item} />
+              </div>
+            </article>
           ))}
-        </select>
-      </label>
-      <TemplateEditor
-        key={selected?.id ?? "new"}
-        item={selected}
-        boundTo={data.destinations
-          .filter((dest) => selected && Object.values(dest.subscriptions).includes(selected.id))
-          .map((dest) => dest.name)}
-        provider={data.destinations[0]?.type ?? "tg"}
-        time={data.time}
-        onCreated={setChoice}
-      />
+        </div>
+      </section>
     </>
   );
 }
+
+const cards = "grid gap-4 grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))]";
+const card = "border-line bg-surface flex min-w-0 flex-col gap-3 rounded-lg border p-4";
+const actions = "border-line mt-auto flex flex-wrap items-center gap-1 border-t pt-3";
+function channel(type: Destination["type"]) {
+  return type === "tg" ? "Telegram" : type === "bark" ? "Bark" : "bank (Webhook)";
+}
+
+function Status({ enabled, tested }: { enabled: boolean; tested?: boolean }) {
+  const { t } = useTranslation();
+  return (
+    <span className="flex shrink-0 items-center gap-1.5 text-sm">
+      <span
+        className={cn(
+          "size-2 rounded-full",
+          !enabled ? "bg-faint" : tested === false ? "bg-warn" : "bg-ok",
+        )}
+      />
+      {!enabled
+        ? t("Paused", "已暂停")
+        : tested === undefined
+          ? t("Enabled", "已启用")
+          : tested
+            ? t("Test accepted", "测试已通过")
+            : t("Test required", "待测试")}
+    </span>
+  );
+}
+
+function SettingsDialog({
+  title,
+  trigger,
+  children,
+}: {
+  title: string;
+  trigger: ReactElement;
+  children: (close: (message?: string) => void) => ReactNode;
+}) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const [notice, setNotice] = useState<string>();
+  const close = useCallback((message?: string) => {
+    setNotice(message);
+    setOpen(false);
+  }, []);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(undefined), 4000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+  return (
+    <>
+      <Dialog
+        open={open}
+        onOpenChange={(next) => {
+          if (next) setNotice(undefined);
+          setOpen(next);
+        }}
+        trigger={trigger}
+        className="max-w-2xl min-w-0 overflow-hidden"
+      >
+        <div className="flex items-center justify-between gap-3">
+          <DialogTitle className="wrap-anywhere">{title}</DialogTitle>
+          <DialogClose
+            render={
+              <Button variant="icon" className="size-11" aria-label={t("Close", "关闭")}>
+                <X className="size-5" />
+              </Button>
+            }
+          />
+        </div>
+        <div className="min-h-0 overflow-y-auto overscroll-contain px-1 pb-1 [&_input:not([type=checkbox])]:min-h-11">
+          {children(close)}
+        </div>
+      </Dialog>
+      {notice && (
+        <p className="text-muted order-last basis-full text-sm wrap-anywhere" role="status">
+          {notice}
+        </p>
+      )}
+    </>
+  );
+}
+
+function useSave(close: (message?: string) => void) {
+  const save = useFetcher<ActionResult>();
+  useEffect(() => {
+    if (save.state === "idle" && save.data?.ok) {
+      close(save.data.message);
+    }
+  }, [save.state, save.data, close]);
+  return save;
+}
+
 function BarkFields({ destination, saved }: { destination?: Destination; saved?: ActionResult }) {
   const { t } = useTranslation();
   const [secret, setSecret] = useState("");
@@ -275,9 +441,15 @@ function BarkFields({ destination, saved }: { destination?: Destination; saved?:
     </>
   );
 }
-function DestinationEditor({ destination: d }: { destination?: Destination }) {
+function DestinationEditor({
+  destination: d,
+  close,
+}: {
+  destination?: Destination;
+  close: (message?: string) => void;
+}) {
   const { t } = useTranslation();
-  const save = useFetcher<ActionResult>();
+  const save = useSave(close);
   const [type, setType] = useState(d?.type ?? "tg");
   const tg = type === "tg";
   return (
@@ -367,20 +539,19 @@ function DestinationEditor({ destination: d }: { destination?: Destination }) {
 }
 function TemplateEditor({
   item,
-  boundTo,
-  provider,
-  time,
-  onCreated,
+  data,
+  close,
 }: {
   item?: Template;
-  boundTo: string[];
-  provider: Destination["type"];
-  time: string;
-  onCreated: (id: string) => void;
+  data: Data;
+  close: (message?: string) => void;
 }) {
+  const boundTo = data.destinations
+    .filter((dest) => item && Object.values(dest.subscriptions).includes(item.id))
+    .map((dest) => dest.name);
   const { t } = useTranslation();
   const label = useEventLabel();
-  const save = useFetcher<ActionResult>();
+  const save = useSave(close);
   const [event, setEvent] = useState(item?.event ?? "machine.offline");
   const example = defaultNotificationTemplates.find((template) => template.event === event);
   const [title, setTitle] = useState(item?.title ?? example?.title ?? "");
@@ -395,13 +566,10 @@ function TemplateEditor({
     setEvent(value);
   }
   const [chosenProvider, setPreviewProvider] = useState<Destination["type"]>();
-  const previewProvider = chosenProvider ?? provider;
-  const vars = sampleVariables(event, previewProvider, "https://headscale.example.com", time);
+  const previewProvider = chosenProvider ?? data.destinations[0]?.type ?? "tg";
+  const vars = sampleVariables(event, previewProvider, "https://headscale.example.com", data.time);
   const invalid = validateNotificationTemplate(title, body, event);
-  const created = !item && save.data?.ok ? save.data.data?.id : undefined;
-  useEffect(() => {
-    if (created && save.state === "idle") onCreated(created);
-  }, [created, save.state, onCreated]);
+
   return (
     <div className="space-y-2">
       <save.Form method="post" className="space-y-4">
@@ -453,8 +621,8 @@ function TemplateEditor({
             ? t("Manual tests only.", "此模板仅用于手动测试。")
             : event === "connection.changed"
               ? t(
-                  "Compares scheduled probes between two machines. Paths include direct, derp and peer.",
-                  "比较同一对设备的探测结果。direct 表示直连，derp 表示 DERP 中继，peer 表示节点中继。",
+                  "Path changes are grouped for five minutes. Use {{change_count}} for the number of pairs and {{change_summary}} for all changes. {{derp_name}} refers to the first pair.",
+                  "连接变化汇总 5 分钟后发送。{{change_count}} 是设备对数量，{{change_summary}} 列出各对设备的路径变化和 DERP 名称。{{derp_name}} 仅对应第一对。",
                 )
               : t(
                   "Headscale must report a status change. The first observation sets the baseline.",
@@ -571,81 +739,178 @@ function TemplateEditor({
     </div>
   );
 }
-function Delivery({
+function TestDialog({
+  data,
+  destination,
+  template,
+}: {
+  data: Data;
+  destination?: Destination;
+  template?: Template;
+}) {
+  const { t } = useTranslation();
+  return (
+    <SettingsDialog
+      title={t("Test notification", "测试通知")}
+      trigger={
+        <Button className="ml-auto min-h-11">
+          <Send className="size-4" />
+          {t("Test", "测试")}
+        </Button>
+      }
+    >
+      {() => (
+        <TestMessage
+          data={data}
+          initialDestination={destination?.id}
+          initialTemplate={template?.id}
+        />
+      )}
+    </SettingsDialog>
+  );
+}
+
+function TestMessage({
+  data,
+  initialDestination,
+  initialTemplate,
+}: {
+  data: Data;
+  initialDestination?: string;
+  initialTemplate?: string;
+}) {
+  const { t } = useTranslation();
+  const [destinationId, setDestination] = useState(initialDestination ?? data.destinations[0]?.id);
+  const [templateId, setTemplate] = useState(initialTemplate ?? "default-test");
+  const dest = data.destinations.find((d) => d.id === destinationId);
+  const template = data.templates.find((item) => item.id === templateId);
+  const vars =
+    template &&
+    sampleVariables(template.event, dest?.type ?? "tg", "https://headscale.example.com", data.time);
+  return (
+    <div className="space-y-4">
+      <label className={field}>
+        {t("Destination", "通知对象")}
+        <select
+          className={selectClass}
+          value={destinationId ?? ""}
+          onChange={(e) => setDestination(e.target.value)}
+          disabled={!data.destinations.length}
+        >
+          {!dest && <option value="">{t("Add a destination first", "请先添加通知对象")}</option>}
+          {data.destinations.map((d) => (
+            <option key={d.id} value={d.id}>
+              {d.name} · {channel(d.type)}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className={field}>
+        {t("Test template", "测试模板")}
+        <select
+          className={selectClass}
+          value={templateId}
+          onChange={(e) => setTemplate(e.target.value)}
+        >
+          {data.templates.map((item) => (
+            <option key={item.id} value={item.id}>
+              {item.name} · {item.event}
+            </option>
+          ))}
+        </select>
+      </label>
+      {template && vars && (
+        <div
+          className="bg-subtle space-y-2 rounded-md p-4 text-sm wrap-anywhere"
+          aria-live="polite"
+        >
+          <p className="text-muted">{t("Preview · Sample data", "消息预览 · 示例数据")}</p>
+          <p className="font-semibold">[测试] {renderNotificationTemplate(template.title, vars)}</p>
+          <p className="whitespace-pre-wrap">{renderNotificationTemplate(template.body, vars)}</p>
+        </div>
+      )}
+      {dest && template && (
+        <SendTest key={dest.id + ":" + template.id} destination={dest} template={template} />
+      )}
+    </div>
+  );
+}
+
+function SendTest({ destination, template }: { destination: Destination; template: Template }) {
+  const { t } = useTranslation();
+  const test = useFetcher<ActionResult>();
+  return (
+    <test.Form method="post" className="space-y-3">
+      <input name="intent" type="hidden" value="send_test" />
+      <input name="destination_id" type="hidden" value={destination.id} />
+      <input name="template_id" type="hidden" value={template.id} />
+      <Feedback result={test.state === "idle" ? test.data : undefined} />
+      <Button
+        className="ml-auto flex min-h-11"
+        variant="primary"
+        type="submit"
+        pending={test.state !== "idle"}
+      >
+        {t("Send test message", "发送测试消息")}
+      </Button>
+    </test.Form>
+  );
+}
+
+function Subscriptions({
   destination: d,
   templates,
+  close,
 }: {
   destination: Destination;
   templates: Template[];
+  close: (message?: string) => void;
 }) {
   const { t } = useTranslation();
   const label = useEventLabel();
-  const test = useFetcher<ActionResult>();
-  const subscribe = useFetcher<ActionResult>();
+  const subscribe = useSave(close);
   return (
-    <>
-      <test.Form method="post" className="flex flex-wrap items-end gap-3">
-        <input name="intent" type="hidden" value="send_test" />
-        <input name="destination_id" type="hidden" value={d.id} />
-        <label className={cn(field, "flex-1 basis-48")}>
-          {t("Test template", "测试模板")}
-          <select className={selectClass} name="template_id" defaultValue="default-test">
-            {templates.map((item) => (
-              <option value={item.id} key={item.id}>
-                {item.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <Button className="min-h-11" type="submit" pending={test.state !== "idle"}>
-          {t("Send test message", "发送测试消息")}
-        </Button>
-      </test.Form>
-      <Feedback result={test.data} />
-      {d.tested && (
-        <subscribe.Form method="post" className="space-y-3">
-          <input name="intent" type="hidden" value="subscribe" />
-          <input name="id" type="hidden" value={d.id} />
-          <fieldset className="min-w-0 space-y-3">
-            <legend className="text-sm font-semibold">
-              {t("Automatic notifications for all machines", "自动通知 · 全部设备")}
-            </legend>
-            {events.map((event) => (
-              <label
-                key={event}
-                className="grid min-w-0 items-center gap-2 text-sm sm:grid-cols-[10rem_minmax(0,1fr)]"
-              >
-                {label(event)}
-                <select
-                  key={d.subscriptions[event] ?? ""}
-                  name={event}
-                  className={selectClass}
-                  defaultValue={d.subscriptions[event] ?? ""}
-                >
-                  <option value="">{t("Do not send", "不发送")}</option>
-                  {templates
-                    .filter((item) => item.event === event)
-                    .map((item) => (
-                      <option value={item.id} key={item.id}>
-                        {item.name}
-                        {!item.enabled ? t(" (paused)", "（已暂停）") : null}
-                      </option>
-                    ))}
-                </select>
-              </label>
-            ))}
-          </fieldset>
-          <Button
-            className="min-h-11"
-            variant="primary"
-            type="submit"
-            pending={subscribe.state !== "idle"}
+    <subscribe.Form method="post" className="space-y-3">
+      <input name="intent" type="hidden" value="subscribe" />
+      <input name="id" type="hidden" value={d.id} />
+      <fieldset className="min-w-0 space-y-3">
+        <legend className="text-sm font-semibold">
+          {t("Automatic notifications for all machines", "自动通知 · 全部设备")}
+        </legend>
+        {events.map((event) => (
+          <label
+            key={event}
+            className="grid min-w-0 items-center gap-2 text-sm sm:grid-cols-[10rem_minmax(0,1fr)]"
           >
-            {t("Save subscriptions", "保存自动通知")}
-          </Button>
-          <Feedback result={subscribe.data} />
-        </subscribe.Form>
-      )}
-    </>
+            {label(event)}
+            <select
+              key={d.subscriptions[event] ?? ""}
+              name={event}
+              className={selectClass}
+              defaultValue={d.subscriptions[event] ?? ""}
+            >
+              <option value="">{t("Do not send", "不发送")}</option>
+              {templates
+                .filter((item) => item.event === event)
+                .map((item) => (
+                  <option value={item.id} key={item.id}>
+                    {item.name}
+                    {!item.enabled ? t(" (paused)", "（已暂停）") : null}
+                  </option>
+                ))}
+            </select>
+          </label>
+        ))}
+      </fieldset>
+      <Button
+        className="min-h-11"
+        variant="primary"
+        type="submit"
+        pending={subscribe.state !== "idle"}
+      >
+        {t("Save subscriptions", "保存自动通知")}
+      </Button>
+      <Feedback result={subscribe.data} />
+    </subscribe.Form>
   );
 }

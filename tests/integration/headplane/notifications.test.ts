@@ -54,7 +54,7 @@ test("only a tested destination receives the selected offline and recovery messa
     expect(statusOf(await submit(subscription))).toBe(409);
     accept = true;
     expect(await submit(check)).toMatchObject({ ok: true });
-    expect(messages[1]).toMatch(/测试.*router[\s\S]*nas[\s\S]*direct[\s\S]*derp/);
+    expect(messages[1]).toMatch(/测试[\s\S]*router[\s\S]*nas[\s\S]*direct[\s\S]*derp/);
     expect(
       statusOf(await submit({ ...subscription, "machine.online": "default-machine-offline" })),
     ).toBe(400);

@@ -23,12 +23,12 @@ Headplane extracts only the device key, group and TTL. It uses the [Bark JSON AP
 
 ## Test a destination first
 
-1. Add or edit a destination.
+1. Select **Add destination** or **Edit** on a destination card.
 2. Save the destination.
-3. Choose a template in the destination row.
+3. Select **Test** on a destination or template card. Check the destination, template and sample preview in the dialog.
 4. Select **Send test message**.
 5. Confirm that the message arrived. The test checks the destination and leaves automatic delivery off until events are selected.
-6. Under **Automatic notifications for all machines**, choose an enabled template for each desired event. Leave the others set to **Do not send**. Select **Save subscriptions**.
+6. Open **Subscriptions** on the tested destination card. Under **Automatic notifications for all machines**, choose an enabled template for each desired event. Leave the others set to **Do not send**. Select **Save subscriptions**.
 
 Only enabled destinations with a successful test and a matching, enabled template receive automatic messages. Changing the channel, recipient, URL or credential clears the test result and subscriptions. Test again and save the selections again.
 
@@ -44,11 +44,17 @@ The background monitor uses these event identifiers.
 - `machine.online` fires when a machine changes from offline to online.
 - `connection.changed` fires when automatic peer probing reports a different path such as `direct`, `derp` or `peer`.
 
-Set `headscale.api_key` in the Headplane configuration for all automatic events. For path changes, also enable `headscale.auto_probe: true` and use a Headscale server with peer ping support. Restart Headplane after changing its configuration. The monitor polls every five seconds. Scheduled probes run in batches every 30 seconds. The first known status or path sets a baseline. Reverse probes count as the same pair, and unknown paths are ignored.
+Set `headscale.api_key` in the Headplane configuration for all automatic events. For path changes, also enable `headscale.auto_probe: true` and use a Headscale server with peer ping support. Restart Headplane after changing its configuration.
+
+The monitor polls every five seconds. Offline and recovery notifications enter the delivery queue on detection. Scheduled probes run in batches every 30 seconds. The first known status or path sets a baseline. Two fresh probes must agree on the new path. Reverse probes count as the same pair. Unknown paths and repeated snapshots do not count.
+
+The first confirmed change starts a five-minute window for each subscribed destination. Further changes share the same deadline. On the first successful poll at or after the deadline, Headplane sends one summary showing the starting and final paths for each pair. Pairs that return to their starting path drop out. If none remain, the window closes silently. A later change starts a new window.
+
+Headplane drops pending entries for offline, expired or removed machines. Disabling a destination or its template, unsubscribing or changing destination settings clears the affected batch when the monitor observes the change. Pending summaries are kept in memory and are lost on restart.
 
 ### Customize a message
 
-Select **New template**, enter a name and select an event. The editor fills in the matching example until the text is customized. Select **Use event example** to replace the title and message after confirmation. Review the sample preview, enable the template and select **Save template**. Bind the new template on each tested destination as described above. Editing the text of a bound template updates future messages for every destination using it. Unbind it before changing the event or deleting it.
+Select **Edit** on a template card to change its settings and preview its content. To create a template, select **New template**, enter a name and select an event. The editor fills in the matching example until the text is customized. Select **Use event example** to replace the title and message after confirmation. Review the sample preview, enable the template and select **Save template**. Bind the new template on each tested destination as described above. Editing the text of a bound template updates future messages for every destination using it. Unbind it before changing the event or deleting it.
 
 Use the first line of each example as the title and the remaining lines as the message. Use real line breaks. The legacy `machine.status` and `test` templates are for manual tests only.
 
@@ -73,11 +79,15 @@ Use the first line of each example as the title and the remaining lines as the m
 **Connection changed** (`connection.changed`)
 
 ```text
-连接方式变化：{{machine}} → {{target_machine}}
-地址：{{machine_ip}} → {{target_ip}}
-路径：{{previous_path}} → {{current_path}}
+连接方式变化（{{change_count}} 条）
+变化明细：
+{{change_summary}}
 时间：{{time}}
 ```
+
+Headplane upgrades the two previous default message bodies and the matching default title. Custom text stays intact. Use `{{change_count}}` for the number of pairs and `{{change_summary}}` for their changes. In a template with `{{change_summary}}`, individual fields such as `{{machine}}` or `{{derp_name}}` describe the first pair. Legacy templates with individual fields and no `{{change_summary}}` render once per pair inside a single notification.
+
+The DERP name comes from the starting or final path. Headplane falls back to the region code, `DERP #<id>` or `未知` when the relay cannot be identified. Paths without DERP show `—` for `{{derp_name}}`. A change of region alone does not trigger a notification.
 
 Supported variables are replaced when a message is rendered.
 
@@ -96,6 +106,9 @@ Supported variables are replaced when a message is rendered.
 | `{{previous_path}}` | Connection path before a path change |
 | `{{current_path}}` | Connection path after a path change |
 | `{{path}}` | Current connection path |
+| `{{derp_name}}` | DERP region used on either side of a path change |
+| `{{change_count}}` | Number of device-pair changes in a path summary |
+| `{{change_summary}}` | One line for each summarized device-pair path change |
 | `{{target_machine}}` | Peer machine in a path-change event |
 | `{{target_ip}}` | Peer machine address in a path-change event |
 

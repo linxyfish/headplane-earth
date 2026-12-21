@@ -50,8 +50,8 @@ export const defaultNotificationTemplates = [
     id: "default-connection-changed",
     name: "连接方式变化",
     event: "connection.changed",
-    title: "连接方式变化：{{machine}} → {{target_machine}}",
-    body: "地址：{{machine_ip}} → {{target_ip}}\n路径：{{previous_path}} → {{current_path}}\n时间：{{time}}",
+    title: "连接方式变化（{{change_count}} 条）",
+    body: "变化明细：\n{{change_summary}}\n时间：{{time}}",
     enabled: true,
   },
 ] as const;
@@ -69,6 +69,9 @@ export const notificationVariables = [
   "current_status",
   "previous_path",
   "current_path",
+  "derp_name",
+  "change_count",
+  "change_summary",
   "path",
   "target_machine",
   "target_ip",
@@ -83,7 +86,26 @@ export type Change =
       target: DeviceLabel;
       before: string;
       after: string;
+      derpName?: string;
     };
+
+function label(device: DeviceLabel) {
+  return device.givenName || device.name || device.id;
+}
+
+export function formatPathChange(change: Extract<Change, { event: "connection.changed" }>) {
+  const relay = change.derpName ? " (" + change.derpName + ")" : "";
+  return (
+    label(change.source) +
+    " → " +
+    label(change.target) +
+    ": " +
+    change.before +
+    " → " +
+    change.after +
+    relay
+  );
+}
 
 export function eventVariables(
   change: Change,
@@ -94,7 +116,6 @@ export function eventVariables(
   const path = change.event === "connection.changed" ? change : undefined;
   const online = change.event === "machine.online";
   const status = path ? "changed" : online ? "online" : "offline";
-  const label = (device: DeviceLabel) => device.givenName || device.name || device.id;
   return {
     event: change.event,
     provider,
@@ -110,6 +131,9 @@ export function eventVariables(
     target_ip: path?.target.ipAddresses[0] ?? "",
     previous_path: path?.before ?? "",
     current_path: path?.after ?? "",
+    derp_name: path ? (path.derpName ?? "—") : "",
+    change_count: path ? "1" : "",
+    change_summary: path ? formatPathChange(path) : "",
     path: path?.after ?? "",
   };
 }
@@ -124,7 +148,7 @@ export function sampleVariables(
   const target = { id: "2", name: "nas", givenName: "nas", ipAddresses: ["100.64.0.11"] };
   if (event === "connection.changed")
     return eventVariables(
-      { event, source, target, before: "direct", after: "derp" },
+      { event, source, target, before: "direct", after: "derp", derpName: "上海" },
       provider,
       url,
       time,
@@ -157,6 +181,9 @@ export function validateNotificationTemplate(title: string, body: string, event?
         "target_ip",
         "previous_path",
         "current_path",
+        "derp_name",
+        "change_count",
+        "change_summary",
         "path",
       ].includes(name);
       const stateOnly = ["previous_status", "current_status"].includes(name);
