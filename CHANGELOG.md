@@ -7,6 +7,7 @@
 
 ## Changes
 
+- In Machines → DERP management, toggle the official Tailscale DERP map source (`https://controlplane.tailscale.com/derpmap/default`) in Headscale's `derp.urls` while preserving custom URLs, `derp.paths`, policy regions and embedded DERP. Disabling requires at least one remaining DERP source and rolls back automatically if a managed Headscale restart fails.
 - In Machines → DERP management, choose Linux Docker to download a relay installer and region YAML, check the public endpoint and publish it with a Linux region name. Choose direct HTTPS or a local reverse proxy.
 
 - Edit notification destinations, subscriptions and templates in dialogs from their cards. Preview a test before sending it and see the DERP region in connection change alerts.

@@ -3,7 +3,7 @@ import { constants, access, lstat, open, readFile, rename, unlink } from "node:f
 import { dirname, isAbsolute, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
-import { parseDocument, type Document } from "yaml";
+import { Document, parseDocument } from "yaml";
 
 import { ActionError } from "~/server/web/actions";
 
@@ -88,6 +88,359 @@ export interface FileAddition {
   restart: () => Promise<boolean>;
   visible: () => Promise<boolean>;
 }
+export const OFFICIAL_DERP_URL = "https://controlplane.tailscale.com/derpmap/default";
+
+export function isOfficialDerpUrl(raw: string) {
+  try {
+    const parsed = new URL(raw.trim());
+    return (
+      parsed.protocol === "https:" &&
+      parsed.hostname.toLowerCase() === "controlplane.tailscale.com" &&
+      (parsed.port === "" || parsed.port === "443") &&
+      parsed.pathname === "/derpmap/default" &&
+      parsed.search === "" &&
+      parsed.hash === ""
+    );
+  } catch {
+    return false;
+  }
+}
+
+export type OfficialDerpReason = "unmounted" | "readonly" | "changed" | "malformed";
+
+export interface OfficialDerpState {
+  enabled: boolean | null;
+  customUrls: number;
+  hasPaths: boolean;
+  hasEmbedded: boolean;
+  writable: boolean;
+  revision: string | null;
+  reason: OfficialDerpReason | null;
+}
+
+export interface OfficialSourceUpdate {
+  enabled: boolean;
+  revision: string;
+  hasPolicyRegions: boolean;
+  restart?: () => Promise<boolean>;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function inspectDerpConfig(contents: unknown) {
+  if (contents !== undefined && contents !== null && !isPlainObject(contents)) return null;
+  const derp = contents?.derp;
+  if (derp !== undefined && derp !== null && !isPlainObject(derp)) return null;
+  const rawUrls = derp?.urls;
+  let urls: string[];
+  if (rawUrls === undefined || rawUrls === null) {
+    urls = [OFFICIAL_DERP_URL];
+  } else if (Array.isArray(rawUrls) && rawUrls.every((u): u is string => typeof u === "string")) {
+    urls = rawUrls;
+  } else {
+    return null;
+  }
+  const rawPaths = derp?.paths;
+  const hasPaths =
+    Array.isArray(rawPaths) &&
+    rawPaths.some((entry) => typeof entry === "string" && entry.trim().length > 0);
+  const server = derp?.server;
+  const hasEmbedded =
+    isPlainObject(server) &&
+    (server.enabled === true || server.enabled === "true") &&
+    server.add_region_to_map !== false &&
+    server.add_region_to_map !== "false";
+  return {
+    enabled: urls.some(isOfficialDerpUrl),
+    customUrls: urls.filter((u) => !isOfficialDerpUrl(u)),
+    hasPaths,
+    hasEmbedded,
+  };
+}
+
+async function writeDirect(path: string, before: string, after: string) {
+  if ((await readFile(path, "utf8")) !== before)
+    throw new ActionError("Configuration changed. Refresh before updating.", 409);
+  const f = await open(path, "r+");
+  try {
+    await f.truncate(0);
+    await f.writeFile(after);
+    await f.sync();
+  } finally {
+    await f.close();
+  }
+}
+
+async function writeConfigText(
+  path: string,
+  info: { uid: number; gid: number; mode: number },
+  before: string,
+  after: string,
+  dirWritable: boolean,
+) {
+  if (dirWritable) {
+    try {
+      await replace(path, info, before, after);
+      return;
+    } catch (error) {
+      if (error instanceof ActionError) throw error;
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      if (code !== "EBUSY" && code !== "EXDEV") throw error;
+    }
+  }
+  await writeDirect(path, before, after);
+}
+
+async function readOfficialSource(config: FileConfig) {
+  if (config.access === "no" || !config.path || !config.document) {
+    return {
+      state: {
+        enabled: null,
+        customUrls: 0,
+        hasPaths: false,
+        hasEmbedded: false,
+        writable: false,
+        revision: null,
+        reason: "unmounted" as const,
+      },
+      editable: null,
+    };
+  }
+  const memory = inspectDerpConfig(config.config);
+  if (config.access !== "rw") {
+    return {
+      state: memory
+        ? {
+            enabled: memory.enabled,
+            customUrls: memory.customUrls.length,
+            hasPaths: memory.hasPaths,
+            hasEmbedded: memory.hasEmbedded,
+            writable: false,
+            revision: null,
+            reason: "readonly" as const,
+          }
+        : {
+            enabled: null,
+            customUrls: 0,
+            hasPaths: false,
+            hasEmbedded: false,
+            writable: false,
+            revision: null,
+            reason: "malformed" as const,
+          },
+      editable: null,
+    };
+  }
+  try {
+    const info = await lstat(config.path);
+    if (!info.isFile() || info.nlink !== 1) {
+      return {
+        state: {
+          enabled: memory?.enabled ?? null,
+          customUrls: memory?.customUrls.length ?? 0,
+          hasPaths: memory?.hasPaths ?? false,
+          hasEmbedded: memory?.hasEmbedded ?? false,
+          writable: false,
+          revision: null,
+          reason: "readonly" as const,
+        },
+        editable: null,
+      };
+    }
+    const text = await readFile(config.path, "utf8");
+    const doc = parseDocument(text);
+    const contents = doc.toJSON();
+    if (doc.errors.length || !isDeepStrictEqual(contents, config.config)) {
+      return {
+        state: {
+          enabled: memory?.enabled ?? null,
+          customUrls: memory?.customUrls.length ?? 0,
+          hasPaths: memory?.hasPaths ?? false,
+          hasEmbedded: memory?.hasEmbedded ?? false,
+          writable: false,
+          revision: null,
+          reason: "changed" as const,
+        },
+        editable: null,
+      };
+    }
+    const inspected = inspectDerpConfig(contents);
+    if (!inspected) {
+      return {
+        state: {
+          enabled: null,
+          customUrls: 0,
+          hasPaths: false,
+          hasEmbedded: false,
+          writable: false,
+          revision: null,
+          reason: "malformed" as const,
+        },
+        editable: null,
+      };
+    }
+    const dirWritable = await access(dirname(config.path), constants.W_OK).then(
+      () => true,
+      () => false,
+    );
+    const fileWritable =
+      dirWritable ||
+      (await access(config.path, constants.W_OK).then(
+        () => true,
+        () => false,
+      ));
+    if (!fileWritable) {
+      return {
+        state: {
+          enabled: inspected.enabled,
+          customUrls: inspected.customUrls.length,
+          hasPaths: inspected.hasPaths,
+          hasEmbedded: inspected.hasEmbedded,
+          writable: false,
+          revision: null,
+          reason: "readonly" as const,
+        },
+        editable: null,
+      };
+    }
+    const revision = createHash("sha256").update("official-derp\0").update(text).digest("hex");
+    return {
+      state: {
+        enabled: inspected.enabled,
+        customUrls: inspected.customUrls.length,
+        hasPaths: inspected.hasPaths,
+        hasEmbedded: inspected.hasEmbedded,
+        writable: true,
+        revision,
+        reason: null,
+      },
+      editable: {
+        text,
+        info,
+        doc,
+        dirWritable,
+        revision,
+        ...inspected,
+      },
+    };
+  } catch {
+    return {
+      state: {
+        enabled: memory?.enabled ?? null,
+        customUrls: memory?.customUrls.length ?? 0,
+        hasPaths: memory?.hasPaths ?? false,
+        hasEmbedded: memory?.hasEmbedded ?? false,
+        writable: false,
+        revision: null,
+        reason: "readonly" as const,
+      },
+      editable: null,
+    };
+  }
+}
+
+export async function officialDerpState(config: FileConfig): Promise<OfficialDerpState> {
+  return (await readOfficialSource(config)).state;
+}
+
+export async function setOfficialDerpSource(
+  config: FileConfig,
+  input: OfficialSourceUpdate,
+): Promise<{ restarted: boolean }> {
+  const write = config.writeQueue.then(async () => {
+    const { editable } = await readOfficialSource(config);
+    const path = config.path;
+    if (!editable || !path || editable.revision !== input.revision)
+      throw new ActionError("Configuration changed. Refresh before updating.", 409);
+    if (editable.enabled === input.enabled) throw new ActionError("No changes to save.", 400);
+    if (
+      !input.enabled &&
+      !editable.hasEmbedded &&
+      !editable.hasPaths &&
+      editable.customUrls.length === 0 &&
+      !input.hasPolicyRegions
+    ) {
+      throw new ActionError(
+        "Configure at least one custom or embedded DERP region before disabling the official source, or Headscale cannot start.",
+        400,
+      );
+    }
+    const { text, info, doc, dirWritable, customUrls } = editable;
+    const nextUrls = input.enabled ? [OFFICIAL_DERP_URL, ...customUrls] : [...customUrls];
+    const currentJson = doc.toJSON();
+    const expected = isPlainObject(currentJson) ? { ...currentJson } : {};
+    const existingDerp = isPlainObject(expected.derp) ? expected.derp : {};
+    expected.derp = { ...existingDerp, urls: nextUrls };
+    let next: string;
+    try {
+      if (!isPlainObject(currentJson)) {
+        const fresh = new Document({ derp: { urls: nextUrls } });
+        fresh.commentBefore = doc.commentBefore;
+        fresh.comment = doc.comment;
+        next = fresh.toString();
+      } else {
+        if (doc.get("derp") === null) {
+          doc.set("derp", { urls: nextUrls });
+        } else {
+          doc.setIn(["derp", "urls"], nextUrls);
+        }
+        next = doc.toString();
+      }
+    } catch {
+      throw new ActionError("Unable to update derp.urls safely.", 409);
+    }
+    const parsed = parseDocument(next);
+    if (parsed.errors.length || !isDeepStrictEqual(parsed.toJSON(), expected))
+      throw new ActionError("Unable to preserve the existing configuration.", 409);
+    try {
+      await writeConfigText(path, info, text, next, dirWritable);
+    } catch (error) {
+      if (error instanceof ActionError) throw error;
+      throw new ActionError(
+        "Could not save derp.urls. Check write permissions on the Headscale configuration.",
+        500,
+      );
+    }
+    if (!input.restart) {
+      config.document = parsed;
+      config.config = parsed.toJSON();
+      return { restarted: false };
+    }
+    const healthy = await input.restart().catch(() => false);
+    if (healthy) {
+      config.document = parsed;
+      config.config = parsed.toJSON();
+      return { restarted: true };
+    }
+    try {
+      await writeConfigText(path, info, next, text, dirWritable);
+    } catch {
+      config.access = "ro";
+      throw new ActionError(
+        "Automatic rollback failed. Check derp.urls and restart Headplane after recovery.",
+        502,
+      );
+    }
+    const restored = await input.restart().catch(() => false);
+    if (!restored)
+      throw new ActionError(
+        "Configuration restored. Headscale health is unknown. Check the service logs.",
+        502,
+      );
+    throw new ActionError(
+      "Headscale did not become healthy after updating derp.urls. Restored the previous configuration. Check that at least one custom DERP region is valid.",
+      502,
+    );
+  });
+  config.writeQueue = write.then(
+    () => undefined,
+    () => undefined,
+  );
+  return write;
+}
+
 export async function addRegionFile(config: FileConfig, input: FileAddition) {
   // Share the DNS/OIDC write queue through restart and recovery.
   const write = config.writeQueue.then(async () => {

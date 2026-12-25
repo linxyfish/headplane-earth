@@ -7,7 +7,15 @@ import { ConfigError } from "~/server/config/error";
 import log from "~/utils/log";
 
 import { DNSRecord, HeadscaleDNSConfig, loadHeadscaleDNS } from "./config-dns";
-import { addRegionFile, fileRevision, type FileAddition } from "./derp-file";
+import {
+  addRegionFile,
+  fileRevision,
+  officialDerpState,
+  setOfficialDerpSource,
+  type FileAddition,
+  type OfficialDerpState,
+  type OfficialSourceUpdate,
+} from "./derp-file";
 
 interface PatchConfig {
   path: string;
@@ -157,6 +165,8 @@ interface HeadscaleConfig {
   getEmbeddedDerpRegionId: () => number | undefined;
   derpRevision: (remoteDir?: string) => Promise<string | null>;
   addRegionFile: (input: FileAddition) => Promise<void>;
+  getOfficialDerpState: () => Promise<OfficialDerpState>;
+  setOfficialDerpSource: (input: OfficialSourceUpdate) => Promise<{ restarted: boolean }>;
   noPolicyFile: () => boolean;
   getDNSConfig: () => DNSConfigView;
   getMagicDNSBaseDomain: () => string | undefined;
@@ -190,6 +200,8 @@ function createHeadscaleConfig(
     writable: () => writable(state),
     derpRevision: async (remoteDir) => (await fileRevision(state, remoteDir))?.revision ?? null,
     addRegionFile: (input) => addRegionFile(state, input),
+    getOfficialDerpState: () => officialDerpState(state),
+    setOfficialDerpSource: (input) => setOfficialDerpSource(state, input),
     noPolicyFile: () => !state.document?.getIn(["policy", "path"]),
     getEmbeddedDerpRegionId: () => {
       const result = v.safeParse(embeddedDerpSchema, state.config);

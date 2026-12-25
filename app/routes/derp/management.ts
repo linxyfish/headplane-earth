@@ -121,6 +121,12 @@ async function snapshot(context: Readonly<RouterContextProvider>, api: Headscale
     sample: samples.get(id),
   }));
   const hs = context.get(headscaleConfigContext);
+  const officialSource = await hs.getOfficialDerpState();
+  const canDisableOfficialSource =
+    officialSource.hasEmbedded ||
+    officialSource.hasPaths ||
+    officialSource.customUrls > 0 ||
+    (policy?.active ?? 0) > 0;
   const files =
     source === "headscale" &&
     new Set(reported.map((r) => r.id)).size === reported.length &&
@@ -148,6 +154,8 @@ async function snapshot(context: Readonly<RouterContextProvider>, api: Headscale
     files,
     publishMode,
     publishRevision,
+    officialSource,
+    canDisableOfficialSource,
   };
 }
 
@@ -164,13 +172,24 @@ export async function loader({ request, context }: Route.LoaderArgs) {
     const editable = !reason && region.editable && merged.get(region.id)?.source !== "embedded";
     merged.set(region.id, { ...region, editable });
   }
+  const canWrite = auth.can(principal, write);
   return {
     url: state.url,
-    canCheck: auth.can(principal, write),
+    canCheck: canWrite,
     source: state.source,
-    publishMode: auth.can(principal, write) ? state.publishMode : null,
+    publishMode: canWrite ? state.publishMode : null,
     publishRevision: state.publishRevision,
     hasIntegration: !!context.get(integrationContext),
+    officialSource: {
+      enabled: state.officialSource.enabled,
+      customUrls: state.officialSource.customUrls,
+      canToggle: canWrite && state.officialSource.writable && !!state.officialSource.revision,
+      canDisable: state.canDisableOfficialSource,
+      revision: canWrite ? (state.officialSource.revision ?? "") : "",
+      reason: !canWrite ? ("permission" as const) : state.officialSource.reason,
+      policyOmitsDefaults: state.policy?.omit === true,
+      autoRestart: !!context.get(integrationContext),
+    },
     observed: state.observed,
     refreshed: Date.now(),
     deployments: (
@@ -415,6 +434,48 @@ async function record(
   }
 }
 
+async function toggleOfficialSource(
+  context: Readonly<RouterContextProvider>,
+  api: HeadscaleClient,
+  enabled: boolean,
+  revision: string,
+) {
+  const writeState = context.get(derpWriteContext);
+  if (writeState.pending)
+    throw new ActionError("Another DERP update is in progress. Reload and retry.", 409);
+  writeState.pending = true;
+  try {
+    const state = await snapshot(context, api);
+    if (!state.officialSource.writable) {
+      if (state.officialSource.reason === "changed")
+        throw new ActionError("Configuration changed. Refresh before updating.", 409);
+      if (state.officialSource.reason === "malformed")
+        throw new ActionError("Headscale derp.urls configuration format is unsupported.", 400);
+      throw new ActionError("The Headscale configuration is read-only.", 403);
+    }
+    const integration = context.get(integrationContext);
+    const { restarted } = await context.get(headscaleConfigContext).setOfficialDerpSource({
+      enabled,
+      revision,
+      hasPolicyRegions: (state.policy?.active ?? 0) > 0,
+      restart: integration
+        ? () => integration.onConfigChange(context.get(headscaleContext))
+        : undefined,
+    });
+    if (restarted) {
+      await derpResource.fetch(api).catch(() => undefined);
+      return ok(enabled ? "Official DERP source enabled" : "Official DERP source disabled");
+    }
+    return ok(
+      enabled
+        ? "Official DERP source enabled. Restart Headscale to apply."
+        : "Official DERP source disabled. Restart Headscale to apply.",
+    );
+  } finally {
+    writeState.pending = false;
+  }
+}
+
 export const action = createAction({
   capability: write,
   async setup({ request, context }) {
@@ -422,6 +483,17 @@ export const action = createAction({
     return { principal, api, context };
   },
   intents: {
+    toggleOfficialSource: {
+      fields: {
+        enabled: v.pipe(
+          v.picklist(["true", "false"]),
+          v.transform((value) => value === "true"),
+        ),
+        revision: v.string(),
+      },
+      handler: (input, { context, api }) =>
+        toggleOfficialSource(context, api, input.enabled, input.revision),
+    },
     publishChecked: {
       fields: {
         id: v.string(),

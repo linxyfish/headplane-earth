@@ -14,6 +14,7 @@ import {
 import Input from "~/components/input";
 import PageError from "~/components/page-error";
 import PageHeader from "~/components/page-header";
+import Switch from "~/components/switch";
 import { SetupForm, type RelayFields } from "~/routes/settings/auth-keys/dialogs/mikrotik-setup";
 import { useTranslation } from "~/utils/i18n";
 import { relayRegion } from "~/utils/mikrotik-deployment";
@@ -193,6 +194,168 @@ function RelayDialog({
   );
 }
 
+const officialUrl = "https://controlplane.tailscale.com/derpmap/default";
+
+function OfficialSourceCard({ official }: { official: Data["officialSource"] }) {
+  const { t } = useTranslation();
+  const [pendingTarget, setPendingTarget] = useState<boolean | null>(null);
+  const disabling = pendingTarget === false;
+  const blocked = official.enabled === true && !official.canDisable;
+  const switchDisabled = !official.canToggle || blocked;
+
+  const reasonText = {
+    permission: t(
+      "Network and policy write access is required to change the official DERP source.",
+      "修改官方 DERP 源需要网络和策略写入权限。",
+    ),
+    unmounted: t(
+      "Headscale configuration is not mounted, so derp.urls cannot be read or changed here.",
+      "未挂载 Headscale 配置文件，无法在此读取或修改 derp.urls。",
+    ),
+    readonly: t(
+      "Headscale configuration is read-only. Edit derp.urls manually to change the official source.",
+      "Headscale 配置文件为只读，请手动修改 derp.urls。",
+    ),
+    changed: t(
+      "Headscale configuration changed outside Headplane. Restart Headplane before editing derp.urls.",
+      "检测到 Headscale 配置文件在外部被修改，请重启 Headplane 后再修改 derp.urls。",
+    ),
+    malformed: t(
+      "Headscale derp.urls has an unsupported format. Inspect the configuration file manually.",
+      "Headscale 配置中的 derp.urls 格式不受支持，请手动检查配置文件。",
+    ),
+  };
+
+  return (
+    <section
+      aria-labelledby="official-derp-source"
+      className="bg-surface border-line mb-5 rounded-lg border p-4"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 id="official-derp-source" className="text-base font-semibold">
+              {t("Tailscale official DERP source", "Tailscale 官方 DERP 源")}
+            </h2>
+            <span className="text-muted text-xs">
+              {official.enabled === true
+                ? t("Enabled", "已启用")
+                : official.enabled === false
+                  ? t("Disabled", "已停用")
+                  : t("Unavailable", "不可用")}
+            </span>
+          </div>
+          <p className="text-muted mt-1 font-mono text-xs break-all">{officialUrl}</p>
+          <p className="text-muted mt-2 text-sm">
+            {official.reason
+              ? reasonText[official.reason]
+              : blocked
+                ? t(
+                    "Configure at least one custom or embedded DERP region before disabling the official source, or Headscale cannot start.",
+                    "关闭官方源前，请先配置至少一个自建 DERP（策略区域、derp.paths、自定义 derp.urls 或内置 DERP），否则 Headscale 无法启动。",
+                  )
+                : official.enabled
+                  ? official.autoRestart
+                    ? t(
+                        "Disable to remove Tailscale's official DERP map from derp.urls and use only custom or embedded relays. Restarts Headscale.",
+                        "关闭后将从 derp.urls 移除 Tailscale 官方地图，仅使用自建或自定义中继。切换后会自动重启 Headscale。",
+                      )
+                    : t(
+                        "Disable to remove Tailscale's official DERP map from derp.urls and use only custom or embedded relays. Restart Headscale manually to apply.",
+                        "关闭后将从 derp.urls 移除 Tailscale 官方地图，仅使用自建或自定义中继。保存后需手动重启 Headscale 生效。",
+                      )
+                  : official.autoRestart
+                    ? t(
+                        "Official Tailscale relays are off. Enable to restore the default DERP map in derp.urls and restart Headscale.",
+                        "已停用 Tailscale 官方中继，当前仅使用自建或自定义中继。开启后将恢复官方地图并重启 Headscale。",
+                      )
+                    : t(
+                        "Official Tailscale relays are off. Enable to restore the default DERP map in derp.urls, then restart Headscale manually.",
+                        "已停用 Tailscale 官方中继，当前仅使用自建或自定义中继。开启并保存后需手动重启 Headscale 生效。",
+                      )}
+          </p>
+          {official.customUrls > 0 && (
+            <p className="text-muted mt-1 text-xs">
+              {t(
+                `Keeping ${official.customUrls} custom ${official.customUrls === 1 ? "URL" : "URLs"} in derp.urls.`,
+                `同时保留 derp.urls 中的 ${official.customUrls} 个自定义地址。`,
+              )}
+            </p>
+          )}
+          {official.policyOmitsDefaults && (
+            <p className="text-muted mt-1 text-xs">
+              {t(
+                "ACL policy sets OmitDefaultRegions, so all default and configured regions are currently hidden from clients.",
+                "当前 ACL 策略已启用 OmitDefaultRegions，所有默认及配置文件区域均已被策略隐藏。",
+              )}
+            </p>
+          )}
+        </div>
+        <div className="flex items-center pt-0.5">
+          <Switch
+            checked={official.enabled === true}
+            disabled={switchDisabled}
+            label={t("Tailscale official DERP source", "Tailscale 官方 DERP 源")}
+            onCheckedChange={(checked) => setPendingTarget(checked)}
+          />
+        </div>
+      </div>
+      <ActionDialog
+        open={pendingTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingTarget(null);
+        }}
+        title={
+          disabling
+            ? t("Disable official DERP source?", "关闭官方 DERP 源？")
+            : t("Enable official DERP source?", "启用官方 DERP 源？")
+        }
+        description={
+          disabling
+            ? official.autoRestart
+              ? t(
+                  "Remove Tailscale's official DERP URL from derp.urls and restart Headscale. This briefly interrupts the control service. Ensure your custom or embedded relay is reachable.",
+                  "将从 derp.urls 移除 Tailscale 官方地址并重启 Headscale，控制服务会短暂中断。关闭后客户端将不再使用官方中继，请确认自建 DERP 正常可用。",
+                )
+              : t(
+                  "Remove Tailscale's official DERP URL from derp.urls. Restart Headscale manually to apply. Ensure your custom or embedded relay is reachable.",
+                  "将从 derp.urls 移除 Tailscale 官方地址，需手动重启 Headscale 生效。关闭后客户端将不再使用官方中继，请确认自建 DERP 正常可用。",
+                )
+            : official.autoRestart
+              ? t(
+                  "Add Tailscale's official DERP URL back to derp.urls and restart Headscale. This briefly interrupts the control service.",
+                  "将在 derp.urls 中重新加入 Tailscale 官方地址并重启 Headscale，控制服务会短暂中断。",
+                )
+              : t(
+                  "Add Tailscale's official DERP URL back to derp.urls. Restart Headscale manually to apply.",
+                  "将在 derp.urls 中重新加入 Tailscale 官方地址，需手动重启 Headscale 生效。",
+                )
+        }
+        intent="toggleOfficialSource"
+        fields={{
+          enabled: String(pendingTarget ?? false),
+          revision: official.revision,
+        }}
+        isDestructive={disabling}
+        submitLabel={
+          disabling
+            ? official.autoRestart
+              ? t("Disable and restart Headscale", "确认关闭并重启 Headscale")
+              : t("Confirm disable", "确认关闭")
+            : official.autoRestart
+              ? t("Enable and restart Headscale", "确认启用并重启 Headscale")
+              : t("Confirm enable", "确认启用")
+        }
+      >
+        <p className="text-muted font-mono text-xs break-all">
+          {disabling ? "− " : "+ "}
+          {officialUrl}
+        </p>
+      </ActionDialog>
+    </section>
+  );
+}
+
 const reasons: Record<string, string> = {
   "An existing ACL policy is required. Check the Headscale policy API.":
     "未读取到已有的 ACL 策略，请检查 Headscale 策略接口。",
@@ -252,6 +415,7 @@ export default function Page({ loaderData: data }: Route.ComponentProps) {
           {t("Local script and YAML export remain available.", "仍可生成脚本和区域 YAML。")}
         </Callout>
       )}
+      <OfficialSourceCard official={data.officialSource} />
       <div className="mt-5 mb-3 flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-base font-semibold">
           DERP Map{" "}

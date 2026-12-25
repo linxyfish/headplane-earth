@@ -244,3 +244,118 @@ test.runIf(process.env.HP_TEST_DIY_IMAGE)(
     expect((await net.api.policy.get()).policy).not.toContain(form.hostname);
   },
 );
+
+test("toggle the official DERP source in Headscale config with fallback and permission checks", async () => {
+  await using net = await createTailnet({
+    policyFile: policy,
+    headscaleConfig: {
+      derp: {
+        server: { enabled: false },
+        urls: ["https://controlplane.tailscale.com/derpmap/default"],
+        paths: [],
+        auto_update_enabled: false,
+      },
+    },
+  });
+  const app = await net.headplane();
+  const { cookie: as } = await app.signIn("network_admin");
+  const auditor = (await app.signIn("auditor")).cookie;
+  const load = async (cookie = as) =>
+    (await app.call(loader, "/derp", { as: cookie })) as Awaited<ReturnType<typeof loader>>;
+
+  const initial = await load();
+  expect(initial.officialSource).toMatchObject({
+    enabled: true,
+    canToggle: true,
+    canDisable: false,
+    reason: null,
+  });
+  expect((await load(auditor)).officialSource).toMatchObject({
+    enabled: true,
+    canToggle: false,
+    reason: "permission",
+  });
+
+  expect(
+    statusOf(
+      await app.call(action, "/derp", {
+        as: auditor,
+        form: {
+          intent: "toggleOfficialSource",
+          enabled: "false",
+          revision: initial.officialSource.revision,
+        },
+      }),
+    ),
+  ).toBe(403);
+
+  // Without any custom or embedded DERP source, disabling is refused.
+  expect(
+    statusOf(
+      await app.call(action, "/derp", {
+        as,
+        form: {
+          intent: "toggleOfficialSource",
+          enabled: "false",
+          revision: initial.officialSource.revision,
+        },
+      }),
+    ),
+  ).toBe(400);
+
+  // With an embedded DERP region configured, disabling writes derp.urls: [] and re-enabling restores it.
+  await using withFallback = await createTailnet({
+    policyFile: policy,
+    headscaleConfig: {
+      derp: {
+        server: {
+          enabled: true,
+          region_id: 999,
+          stun_listen_addr: "0.0.0.0:3478",
+          private_key_path: "/var/lib/headscale/derp_server_private.key",
+        },
+        urls: ["https://controlplane.tailscale.com/derpmap/default"],
+        paths: [],
+        auto_update_enabled: false,
+      },
+    },
+  });
+  const fallbackApp = await withFallback.headplane();
+  const writer = (await fallbackApp.signIn("network_admin")).cookie;
+  const loadFallback = async () =>
+    (await fallbackApp.call(loader, "/derp", { as: writer })) as Awaited<ReturnType<typeof loader>>;
+
+  const ready = await loadFallback();
+  expect(ready.officialSource).toMatchObject({
+    enabled: true,
+    canToggle: true,
+    canDisable: true,
+  });
+  expect(
+    await fallbackApp.call(action, "/derp", {
+      as: writer,
+      form: {
+        intent: "toggleOfficialSource",
+        enabled: "false",
+        revision: ready.officialSource.revision,
+      },
+    }),
+  ).toMatchObject({ ok: true });
+  expect(parse(await readFile(withFallback.server.configPath, "utf8")).derp.urls).toEqual([]);
+
+  const disabled = await loadFallback();
+  expect(disabled.officialSource.enabled).toBe(false);
+  expect(
+    await fallbackApp.call(action, "/derp", {
+      as: writer,
+      form: {
+        intent: "toggleOfficialSource",
+        enabled: "true",
+        revision: disabled.officialSource.revision,
+      },
+    }),
+  ).toMatchObject({ ok: true });
+  expect(parse(await readFile(withFallback.server.configPath, "utf8")).derp.urls).toEqual([
+    "https://controlplane.tailscale.com/derpmap/default",
+  ]);
+});

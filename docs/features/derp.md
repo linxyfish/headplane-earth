@@ -55,6 +55,14 @@ After deploying and testing the relay, use **Publish to DERP Map** to add a poli
 
 Use **Edit / export** for supported single-node policy regions. **Remove** deletes the policy entry after confirmation, which may reveal a region from another source. Neither changes containers or router rules. Embedded, upstream and complex regions remain read-only. When the shortcut is unavailable, export the YAML and add it to `derp.paths` manually.
 
+### Toggle the official Tailscale DERP source
+
+In **Machines → DERP management**, use the **Tailscale official DERP source** switch to remove or restore `https://controlplane.tailscale.com/derpmap/default` in Headscale's `derp.urls`. Any other custom URLs in `derp.urls`, local files in `derp.paths`, policy regions and the embedded DERP server stay intact.
+
+- Toggling requires network and policy write access and a writable Headscale configuration file.
+- Disabling the official source requires at least one remaining fallback source (a custom policy region, a `derp.paths` file, another `derp.urls` entry or an enabled embedded DERP server), because Headscale refuses to start with an empty DERP map.
+- With a Headscale restart integration enabled, Headplane restarts Headscale automatically after confirmation and rolls back `derp.urls` if Headscale fails to become healthy. Without an integration, restart Headscale manually for the change to take effect.
+
 ## Data sources
 
 - **Machine reports** show the most recent STUN samples received from the selected machine. IPv4 and IPv6 samples are kept separate. Home marks the preferred relay. Fastest marks the lowest measured latency. Neither indicates a current route.
