@@ -12,14 +12,14 @@ import { SSH_DOCS_URL } from "./errors";
 
 interface UserPromptProps {
   hostname: string;
-  configureRelay: boolean;
+  configureMode: "relay" | "direct" | null;
   sshReported: boolean;
   jumpHosts?: { id: string; hostname: string; ipAddress: string }[];
 }
 
 export default function UserPrompt({
   hostname,
-  configureRelay,
+  configureMode,
   sshReported,
   jumpHosts,
 }: UserPromptProps) {
@@ -29,15 +29,20 @@ export default function UserPrompt({
   return (
     <Shell
       description={
-        configureRelay
+        configureMode === "relay"
           ? t(
               "Enter a Linux account allowed to run tailscale set. Review the command before applying it.",
               "请输入有权运行 tailscale set 的 Linux 账号。连接后可预览并确认下发。",
             )
-          : t(
-              "Enter a Linux username allowed by the SSH policy. The dashboard password stays in Headplane.",
-              "输入目标服务器上 SSH 策略允许的 Linux 用户名，无需填写网页密码。",
-            )
+          : configureMode === "direct"
+            ? t(
+                "Enter root to configure TS_DEBUG_NEVER_DIRECT_UDP on tailscaled via systemd. Review the command before applying it.",
+                "请输入 root 账号，通过 systemd 配置 tailscaled 禁直连（强制走中继）。连接后可预览并确认下发。",
+              )
+            : t(
+                "Enter a Linux username allowed by the SSH policy. The dashboard password stays in Headplane.",
+                "输入目标服务器上 SSH 策略允许的 Linux 用户名，无需填写网页密码。",
+              )
       }
       title={t(`Connect to ${hostname}`, `连接到 ${hostname}`)}
     >
@@ -83,11 +88,12 @@ export default function UserPrompt({
         <Input
           autoComplete="off"
           label={
-            configureRelay
+            configureMode
               ? t("Linux username", "服务器用户名")
               : t("Target username", "目标机用户名")
           }
-          placeholder="ubuntu"
+          placeholder={configureMode === "direct" ? "root" : "ubuntu"}
+          defaultValue={configureMode === "direct" ? "root" : undefined}
           autoCapitalize="none"
           autoCorrect="off"
           name="user"
@@ -95,7 +101,7 @@ export default function UserPrompt({
           required
           spellCheck={false}
         />
-        {!configureRelay && jumpHosts && (
+        {!configureMode && jumpHosts && (
           <>
             <label className="flex min-w-0 flex-col gap-1.5 text-sm font-medium">
               {t("Jump host", "跳板节点")}
@@ -153,9 +159,11 @@ export default function UserPrompt({
           </>
         )}
         <Button className="min-h-11 w-full" type="submit" variant="primary">
-          {configureRelay
+          {configureMode === "relay"
             ? t("Configure Peer Relay", "配置 Peer Relay")
-            : t("Connect to terminal", "连接终端")}
+            : configureMode === "direct"
+              ? t("Configure direct UDP", "配置禁直连")
+              : t("Connect to terminal", "连接终端")}
         </Button>
       </Form>
       <p className="text-muted mt-6 text-sm">

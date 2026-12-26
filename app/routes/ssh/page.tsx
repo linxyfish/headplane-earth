@@ -20,11 +20,14 @@ import { Capabilities } from "~/server/web/roles";
 import { useTranslation } from "~/utils/i18n";
 
 import type { Route } from "./+types/page";
+import DirectUdpSettings from "./direct-udp-settings";
 import { isSSHError, SSHError, sshErrors } from "./errors";
 import Ghostty from "./ghostty.client";
 import RelaySettings from "./relay-settings";
 import UserPrompt from "./user-prompt";
 import { connectTailnet, MissingWasmError } from "./wasm.client";
+
+type ConfigureMode = "relay" | "direct" | null;
 
 const SSH_PREAUTH_KEY_TTL_MS = 10 * 60 * 1000;
 
@@ -52,7 +55,9 @@ export async function loader({ request, params, context, url }: Route.LoaderArgs
     throw data(sshErrors.password_identity, 403);
   }
 
-  const configureRelay = url.searchParams.get("configure") === "relay";
+  const configureParam = url.searchParams.get("configure");
+  const configureMode: ConfigureMode =
+    configureParam === "relay" || configureParam === "direct" ? configureParam : null;
   const hostname = params.id;
   const username = url.searchParams.get("user") || undefined;
 
@@ -62,12 +67,12 @@ export async function loader({ request, params, context, url }: Route.LoaderArgs
     throw data(sshErrors.node_not_found(hostname), 404);
   }
 
-  if (configureRelay && context.get(authContext).nodeAccess(principal, node) !== "full") {
+  if (configureMode && context.get(authContext).nodeAccess(principal, node) !== "full") {
     throw data(sshErrors.manage_required, 403);
   }
 
   const canJump =
-    !configureRelay && context.get(authContext).can(principal, Capabilities.read_machines);
+    !configureMode && context.get(authContext).can(principal, Capabilities.read_machines);
   const jumpId = url.searchParams.get("jump");
   const jumpUser = url.searchParams.get("jumpUser")?.trim();
   const candidates =
@@ -91,7 +96,7 @@ export async function loader({ request, params, context, url }: Route.LoaderArgs
     return {
       hostname,
       username,
-      configureRelay,
+      configureMode,
       offline: true,
       node: undefined,
       compatibilityWarning,
@@ -131,7 +136,7 @@ export async function loader({ request, params, context, url }: Route.LoaderArgs
       sshReported: Boolean(targetHostKeys.length),
       hostname,
       username: undefined,
-      configureRelay,
+      configureMode,
       offline: false,
       node: undefined,
       compatibilityWarning,
@@ -165,7 +170,7 @@ export async function loader({ request, params, context, url }: Route.LoaderArgs
   return {
     hostname,
     username,
-    configureRelay,
+    configureMode,
     offline: false,
     node: {
       jump,
@@ -199,7 +204,7 @@ function generateHostname(username: string) {
 
 export default function Page({ loaderData }: Route.ComponentProps) {
   const { t } = useTranslation();
-  const { hostname, username, offline, node, configureRelay, compatibilityWarning } = loaderData;
+  const { hostname, username, offline, node, configureMode, compatibilityWarning } = loaderData;
   const wasmUrl = useHref("/hp_ssh.wasm");
   preload(wasmUrl, { as: "fetch", type: "application/wasm", crossOrigin: "anonymous" });
 
@@ -228,7 +233,7 @@ export default function Page({ loaderData }: Route.ComponentProps) {
         <BrowserSSHCompatibilityBanner warning={compatibilityWarning} />
         <UserPrompt
           hostname={hostname}
-          configureRelay={configureRelay}
+          configureMode={configureMode}
           sshReported={loaderData.sshReported ?? false}
           jumpHosts={loaderData.jumpHosts}
         />
@@ -240,7 +245,7 @@ export default function Page({ loaderData }: Route.ComponentProps) {
     <>
       <BrowserSSHCompatibilityBanner warning={compatibilityWarning} />
       <SSHConsole
-        configureRelay={configureRelay}
+        configureMode={configureMode}
         hostname={hostname}
         username={username}
         node={node}
@@ -285,13 +290,13 @@ function BrowserSSHCompatibilityBanner({
 }
 
 function SSHConsole({
-  configureRelay,
+  configureMode,
   hostname,
   username,
   node,
   wasmUrl,
 }: {
-  configureRelay: boolean;
+  configureMode: ConfigureMode;
   hostname: string;
   username: string;
   wasmUrl: string;
@@ -387,15 +392,26 @@ function SSHConsole({
 
   if (jump && ipn && !ipn.supportsSSHJump) return <SSHError {...sshErrors.jump_module} />;
 
-  if (configureRelay && ipn) {
+  if (configureMode === "relay" && ipn) {
     return (
       <RelaySettings ipn={ipn} hostname={hostname} username={username} ipAddress={node.ipAddress} />
     );
   }
 
+  if (configureMode === "direct" && ipn) {
+    return (
+      <DirectUdpSettings
+        ipn={ipn}
+        hostname={hostname}
+        username={username}
+        ipAddress={node.ipAddress}
+      />
+    );
+  }
+
   return (
     <div className="fixed inset-0 flex flex-col bg-black">
-      {!configureRelay && (
+      {!configureMode && (
         <header className="bg-surface text-fg flex flex-wrap items-center gap-3 px-4 py-2 text-sm">
           <span className="min-w-0 basis-full font-mono wrap-anywhere sm:flex-1" dir="ltr">
             {jump && (

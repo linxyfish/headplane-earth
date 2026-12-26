@@ -148,17 +148,30 @@ export default function MachineMenu({
         </MenuTrigger>
         <MenuContent>
           {isFull && supportsTailscaleSSH && (
-            <MenuItem
-              onClick={() =>
-                window.open(
-                  sshUrl + "?configure=relay",
-                  "_blank",
-                  "noopener,noreferrer,width=900,height=800",
-                )
-              }
-            >
-              {t("Push Peer Relay settings via SSH", "SSH 下发 Peer Relay 配置")}
-            </MenuItem>
+            <>
+              <MenuItem
+                onClick={() =>
+                  window.open(
+                    sshUrl + "?configure=relay",
+                    "_blank",
+                    "noopener,noreferrer,width=900,height=800",
+                  )
+                }
+              >
+                {t("Push Peer Relay settings via SSH", "SSH 下发 Peer Relay 配置")}
+              </MenuItem>
+              <MenuItem
+                onClick={() =>
+                  window.open(
+                    sshUrl + "?configure=direct",
+                    "_blank",
+                    "noopener,noreferrer,width=900,height=800",
+                  )
+                }
+              >
+                {t("Configure direct UDP via SSH", "SSH 下发禁直连配置")}
+              </MenuItem>
+            </>
           )}
           <MenuItem onClick={() => setModal("rename")}>
             {t("Edit machine name", "编辑设备名称")}

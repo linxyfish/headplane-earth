@@ -33,3 +33,83 @@ export function relayPlan(enabled: boolean, port: string, endpoints: string) {
       "'",
   } as const;
 }
+
+export type DirectUdpAction = "disable" | "enable" | "status";
+
+export const DIRECT_UDP_DROPIN =
+  "/etc/systemd/system/tailscaled.service.d/headplane-no-direct-udp.conf";
+
+const RESTART_TAILSCALED = [
+  "if command -v systemd-run >/dev/null 2>&1; then",
+  '  systemd-run --no-block --collect sh -c "sleep 1; exec systemctl restart tailscaled" >/dev/null',
+  "else",
+  '  nohup sh -c "sleep 1; systemctl restart --no-block tailscaled" </dev/null >/dev/null 2>&1 &',
+  "fi",
+].join("\n");
+
+// Static shell scripts only: no user input is interpolated into the command.
+export function directUdpPlan(action: DirectUdpAction) {
+  if (action === "status") {
+    return {
+      command: [
+        "sh -u -c '",
+        `f="${DIRECT_UDP_DROPIN}"`,
+        'if [ -f "$f" ]; then',
+        '  echo "Drop-in: present ($f)"',
+        '  cat "$f"',
+        "else",
+        '  echo "Drop-in: not configured"',
+        "fi",
+        "if command -v systemctl >/dev/null 2>&1; then",
+        "  pid=$(systemctl show -p MainPID --value tailscaled.service 2>/dev/null || true)",
+        '  if [ -n "$pid" ] && [ "$pid" != "0" ] && [ -r "/proc/$pid/environ" ]; then',
+        '    if tr "\\0" "\\n" < "/proc/$pid/environ" | grep -qx "TS_DEBUG_NEVER_DIRECT_UDP=true"; then',
+        '      echo "Runtime: TS_DEBUG_NEVER_DIRECT_UDP=true (direct UDP disabled)"',
+        "    else",
+        '      echo "Runtime: default (direct UDP allowed)"',
+        "    fi",
+        "  else",
+        '    echo "Runtime: unavailable (connect as root to inspect tailscaled)"',
+        "  fi",
+        "fi",
+        "'",
+      ].join("\n"),
+    } as const;
+  }
+
+  const guards = [
+    '[ "$(id -u)" -eq 0 ] || { echo "Root privileges required (connect as root)." >&2; exit 1; }',
+    'command -v systemctl >/dev/null 2>&1 || { echo "systemctl not found; systemd is required." >&2; exit 1; }',
+    'systemctl cat tailscaled.service >/dev/null 2>&1 || { echo "tailscaled.service not found." >&2; exit 1; }',
+  ];
+
+  if (action === "disable") {
+    return {
+      command: [
+        "sh -eu -c '",
+        ...guards,
+        "mkdir -p /etc/systemd/system/tailscaled.service.d",
+        `printf "[Service]\\nEnvironment=\\"TS_DEBUG_NEVER_DIRECT_UDP=true\\"\\n" > "${DIRECT_UDP_DROPIN}"`,
+        "systemctl daemon-reload",
+        `echo "Wrote ${DIRECT_UDP_DROPIN}"`,
+        'echo "Scheduling tailscaled restart in 1s..."',
+        RESTART_TAILSCALED,
+        "'",
+      ].join("\n"),
+    } as const;
+  }
+
+  return {
+    command: [
+      "sh -eu -c '",
+      ...guards,
+      `rm -f "${DIRECT_UDP_DROPIN}"`,
+      "rmdir /etc/systemd/system/tailscaled.service.d 2>/dev/null || true",
+      "systemctl daemon-reload",
+      `echo "Removed ${DIRECT_UDP_DROPIN}"`,
+      'echo "Scheduling tailscaled restart in 1s..."',
+      RESTART_TAILSCALED,
+      "'",
+    ].join("\n"),
+  } as const;
+}

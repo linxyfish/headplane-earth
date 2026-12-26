@@ -1,6 +1,8 @@
+import { execFileSync } from "node:child_process";
+
 import { expect, test } from "vitest";
 
-import { relayPlan } from "~/routes/ssh/relay";
+import { DIRECT_UDP_DROPIN, directUdpPlan, relayPlan } from "~/routes/ssh/relay";
 
 test("relay plans preserve different NAT ports and bracketed IPv6", () => {
   expect(relayPlan(true, "40000", "192.0.2.1:443, [2001:db8::1]:40000")).toEqual({
@@ -30,4 +32,27 @@ test.each([
   "[::1]:80\n--ssh",
 ])("rejects invalid endpoint %j", (endpoint) => {
   expect(relayPlan(true, "40000", endpoint)).toEqual({ error: "endpoints" });
+});
+
+test("direct UDP plans manage systemd drop-in safely and support status checks", () => {
+  const disable = directUdpPlan("disable").command;
+  expect(disable).toContain(DIRECT_UDP_DROPIN);
+  expect(disable).toContain("TS_DEBUG_NEVER_DIRECT_UDP=true");
+  expect(disable).toContain("systemctl daemon-reload");
+  expect(disable).toContain("systemd-run --no-block --collect");
+  expect(disable).toContain("id -u");
+
+  const enable = directUdpPlan("enable").command;
+  expect(enable).toContain(`rm -f "${DIRECT_UDP_DROPIN}"`);
+  expect(enable).toContain("systemctl daemon-reload");
+  expect(enable).toContain("systemd-run --no-block --collect");
+
+  const status = directUdpPlan("status").command;
+  expect(status).toContain(DIRECT_UDP_DROPIN);
+  expect(status).toContain("TS_DEBUG_NEVER_DIRECT_UDP=true");
+  expect(status).not.toContain("systemctl restart");
+
+  for (const command of [disable, enable, status]) {
+    expect(() => execFileSync("sh", ["-n", "-c", command])).not.toThrow();
+  }
 });
