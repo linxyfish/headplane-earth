@@ -147,6 +147,7 @@ const ROUTE_MATCH: Record<string, (n: PopulatedNode) => boolean> = {
   subnet: (n) =>
     n.customRouting.subnetApprovedRoutes.length > 0 ||
     n.customRouting.subnetWaitingRoutes.length > 0,
+  "peer-relay": (n) => n.peerRelay !== "none",
 };
 
 export default function Page({ loaderData }: Route.ComponentProps) {

@@ -4,7 +4,7 @@ export interface MachineFilterParams {
   filterUser: string | null;
   filterTag: string | null;
   filterStatus: "online" | "offline" | "expired" | null;
-  filterRoute: "exit-node" | "subnet" | null;
+  filterRoute: "exit-node" | "subnet" | "peer-relay" | null;
   hasActiveFilters: boolean;
   setParam: (key: string, value: string | null) => void;
   clearFilters: () => void;

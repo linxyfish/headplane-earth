@@ -8,6 +8,7 @@ import { TableCell } from "~/components/table";
 import { ExitNodeTag } from "~/components/tags/ExitNode";
 import { ExpiryTag } from "~/components/tags/Expiry";
 import { HeadplaneAgentTag } from "~/components/tags/HeadplaneAgent";
+import { PeerRelayTag } from "~/components/tags/PeerRelay";
 import { SubnetTag } from "~/components/tags/Subnet";
 import { TailscaleSSHTag } from "~/components/tags/TailscaleSSH";
 import Tooltip from "~/components/tooltip";
@@ -260,6 +261,10 @@ export function uiTagsForNode(node: PopulatedNode, isAgent?: boolean) {
     uiTags.push("subnet-approved");
   }
 
+  if (node.peerRelay !== "none") {
+    uiTags.push(`peer-relay-${node.peerRelay}`);
+  }
+
   if (node.hostInfo?.sshHostKeys && node.hostInfo?.sshHostKeys.length > 0) {
     uiTags.push("tailscale-ssh");
   }
@@ -297,6 +302,17 @@ export function mapTagsToComponents(node: PopulatedNode, uiTags: string[]) {
       case "expiring":
       case "no-expiry": {
         return <ExpiryTag expiry={node.expiry ?? undefined} key={tag} variant={tag} />;
+      }
+
+      case "peer-relay-active":
+      case "peer-relay-unauthorized":
+      case "peer-relay-unconfigured": {
+        return (
+          <PeerRelayTag
+            key={tag}
+            state={tag.slice("peer-relay-".length) as "active" | "unauthorized" | "unconfigured"}
+          />
+        );
       }
 
       case "tailscale-ssh": {

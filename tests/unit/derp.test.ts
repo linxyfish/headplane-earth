@@ -216,3 +216,19 @@ test("peer probes reject reversed pairs, unknown path names and invalid latencie
     expect(() => parsePeerPing({ ...reply, ...bad }, "1", "2")).toThrow();
   expect(parsePeerPing({ ...reply, path: "peer-relay" }, "1", "2").path).toBe("peer-relay");
 });
+
+test("derp reports preserve peerRelay and peerRelayAuthorized flags and fall back cleanly", () => {
+  const keyA = "nodekey:" + "1".repeat(64);
+  const keyB = "nodekey:" + "2".repeat(64);
+  const { reports } = parseDerpReports({
+    regions: [],
+    nodes: [
+      { nodeKey: keyA, homeDerp: 1, peerRelay: true, peerRelayAuthorized: true },
+      { nodeKey: keyB, homeDerp: 1, peerRelay: "invalid", peerRelayAuthorized: false },
+    ],
+  });
+  expect(reports[keyA].peerRelay).toBe(true);
+  expect(reports[keyA].peerRelayAuthorized).toBe(true);
+  expect(reports[keyB].peerRelay).toBeUndefined();
+  expect(reports[keyB].peerRelayAuthorized).toBe(false);
+});

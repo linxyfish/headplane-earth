@@ -46,6 +46,8 @@ const report = v.object({
   location,
   nodeKey: v.pipe(v.string(), v.regex(/^nodekey:[a-f0-9]{64}$/)),
   homeDerp: v.pipe(v.number(), v.integer(), v.minValue(0)),
+  peerRelay: check,
+  peerRelayAuthorized: check,
   latency: v.optional(
     v.record(
       v.pipe(v.string(), v.regex(/^[1-9][0-9]*-v[46]$/)),

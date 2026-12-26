@@ -76,15 +76,15 @@ export async function loader({ request, params, context }: Route.LoaderArgs) {
     headscaleLiveStore.get(derpResource, api),
   ]);
   const stats = lookup.status === "fulfilled" ? lookup.value : undefined;
-  const [enhancedNode] = mapNodes([node], stats);
-  const [samples, probes] = await Promise.all([
-    headscaleLiveStore.get(trafficResource(), api),
-    headscaleLiveStore.get(probeResource(), api),
-  ]);
   const reports =
     derp.status === "fulfilled" && typeof derp.value.data !== "string"
       ? derp.value.data
       : undefined;
+  const [enhancedNode] = mapNodes([node], stats, reports?.reports);
+  const [samples, probes] = await Promise.all([
+    headscaleLiveStore.get(trafficResource(), api),
+    headscaleLiveStore.get(probeResource(), api),
+  ]);
   const traffic = trafficSnapshot(
     mapNodes(nodes),
     reports?.forwarded,
@@ -121,6 +121,7 @@ export async function loader({ request, params, context }: Route.LoaderArgs) {
     policyTags: extractTagOwnerTags(policy),
     magic,
     node: enhancedNode,
+    hasDerpReport: reports !== undefined,
     traffic,
     peers: nodes
       .filter((n) => keys.has(n.nodeKey))
@@ -143,6 +144,7 @@ export default function Page({
   loaderData: {
     access,
     node,
+    hasDerpReport,
     tags,
     users,
     magic,
@@ -174,6 +176,15 @@ export default function Page({
       : exitApproved
         ? t("Approved", "已批准")
         : t("Waiting for approval", "待审批");
+  const peerRelayStatus = !hasDerpReport
+    ? t("Unavailable", "未知")
+    : node.peerRelay === "active"
+      ? t("Enabled & authorized", "已启用并授权")
+      : node.peerRelay === "unauthorized"
+        ? t("Enabled on node (missing ACL grant)", "节点已开启（缺少 ACL 授权）")
+        : node.peerRelay === "unconfigured"
+          ? t("Authorized in ACL (not enabled on node)", "ACL 已授权（节点未开启端口）")
+          : t("Not enabled", "未启用");
 
   return (
     <div className="max-w-5xl">
@@ -268,6 +279,14 @@ export default function Page({
               "此设备能否为网络转发全部互联网流量。",
             )}
             value={exitStatus}
+          />
+          <Attribute
+            name={t("Peer relay", "节点中继")}
+            tooltip={t(
+              "Whether this machine has --relay-server-port enabled and is authorized via ACL (tailscale.com/cap/relay) to relay UDP traffic for other peers.",
+              "此设备是否已开启 --relay-server-port 并通过 ACL（tailscale.com/cap/relay）授权为其他节点中继 UDP 流量。",
+            )}
+            value={peerRelayStatus}
           />
         </SettingList>
       </Section>

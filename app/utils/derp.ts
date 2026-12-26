@@ -40,6 +40,8 @@ export interface DeviceReport {
   netInfo?: Connectivity;
   location?: MapLocation;
   homeDerp: number;
+  peerRelay?: boolean;
+  peerRelayAuthorized?: boolean;
   latency?: Record<string, number>;
   receivedAt?: string;
 }

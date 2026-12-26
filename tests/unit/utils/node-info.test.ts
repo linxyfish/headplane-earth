@@ -1,6 +1,11 @@
 import { describe, expect, test } from "vitest";
 
-import { extractTagOwnerTags, isNoExpiry, sortAssignableTags } from "~/utils/node-info";
+import {
+  extractTagOwnerTags,
+  isNoExpiry,
+  peerRelayState,
+  sortAssignableTags,
+} from "~/utils/node-info";
 
 describe("isNoExpiry", () => {
   test("returns true for null", () => {
@@ -81,5 +86,24 @@ describe("sortAssignableTags", () => {
         '{"tagOwners":{"tag:declared":[]}}',
       ),
     ).toEqual(["tag:declared", "tag:used"]);
+  });
+});
+
+describe("peerRelayState", () => {
+  test("classifies all four Peer Relay combinations", () => {
+    expect(peerRelayState(undefined)).toBe("none");
+    expect(peerRelayState({ homeDerp: 1 })).toBe("none");
+    expect(peerRelayState({ homeDerp: 1, peerRelay: false, peerRelayAuthorized: false })).toBe(
+      "none",
+    );
+    expect(peerRelayState({ homeDerp: 1, peerRelay: true, peerRelayAuthorized: false })).toBe(
+      "unauthorized",
+    );
+    expect(peerRelayState({ homeDerp: 1, peerRelay: false, peerRelayAuthorized: true })).toBe(
+      "unconfigured",
+    );
+    expect(peerRelayState({ homeDerp: 1, peerRelay: true, peerRelayAuthorized: true })).toBe(
+      "active",
+    );
   });
 });

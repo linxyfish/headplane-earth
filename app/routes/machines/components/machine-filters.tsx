@@ -26,6 +26,7 @@ export function MachineFilters({ users, populatedNodes }: MachineFiltersProps): 
   const ROUTE_OPTIONS = [
     { value: "exit-node", label: t("Exit node", "出口节点") },
     { value: "subnet", label: t("Subnet router", "子网路由器") },
+    { value: "peer-relay", label: t("Peer relay", "节点中继") },
   ] as const;
 
   const {

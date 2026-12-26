@@ -4,6 +4,7 @@ import cn from "~/utils/cn";
 
 const variants = {
   neutral: "bg-subtle text-muted border-line",
+  ok: "bg-ok-subtle text-ok border-transparent",
   warn: "bg-warn-subtle text-warn border-transparent",
   bad: "bg-bad-subtle text-bad border-transparent",
 };

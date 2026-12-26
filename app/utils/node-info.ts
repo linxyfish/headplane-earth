@@ -2,8 +2,20 @@ import { HostInfo, Machine } from "~/types";
 
 import type { DeviceReport } from "./derp";
 
+export type PeerRelayState = "active" | "unauthorized" | "unconfigured" | "none";
+
+export function peerRelayState(report?: DeviceReport): PeerRelayState {
+  const enabled = report?.peerRelay === true;
+  const authorized = report?.peerRelayAuthorized === true;
+  if (enabled && authorized) return "active";
+  if (enabled) return "unauthorized";
+  if (authorized) return "unconfigured";
+  return "none";
+}
+
 export interface PopulatedNode extends Machine {
   derpReport?: DeviceReport;
+  peerRelay: PeerRelayState;
   routes: string[];
   hostInfo?: HostInfo;
   expired: boolean;
@@ -39,11 +51,14 @@ export function mapNodes(
       ),
     } satisfies PopulatedNode["customRouting"];
 
+    const derpReport = reports?.[node.nodeKey];
+
     return {
       ...node,
       routes: Array.from(new Set(node.availableRoutes)),
       hostInfo: stats?.[node.nodeKey],
-      derpReport: reports?.[node.nodeKey],
+      derpReport,
+      peerRelay: peerRelayState(derpReport),
       customRouting,
       expired: isNoExpiry(node.expiry) ? false : new Date(node.expiry!).getTime() < Date.now(),
     };
