@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, inject, test } from "vitest";
 
+import { action as machineAction, loader as machineLoader } from "~/routes/machines/machine";
 import { loader } from "~/routes/ssh/page";
-import { relayPlan } from "~/routes/ssh/relay";
+import { directUdpDisabled, relayPlan } from "~/routes/ssh/relay";
 
 import { startBrowser } from "../../harness/browser-ssh";
 import { createTailnet, type Tailnet } from "../../harness/tailnet";
@@ -142,6 +143,41 @@ for (const version of testedVersions()) {
       expect((await prefs()).RelayServerPort).toBeUndefined();
       expect((await prefs()).RelayServerStaticEndpoints).toBeUndefined();
       expect((await execute("exit 17")).exitCode).toBe(17);
+    });
+
+    test("Browser SSH preserves direct UDP status through terminal line endings and badge updates", async () => {
+      const target = await tailnet.node({ name: "udp-status", user: "alice@", ssh: true });
+      const machine = await target.machine();
+      // Replay systemd output over the real WASM transport. The test node runs without systemd.
+      for (const [line, expected] of [
+        ["Runtime: TS_DEBUG_NEVER_DIRECT_UDP=true (direct UDP disabled)", true],
+        ["Runtime: default (direct UDP allowed)", false],
+      ] as const) {
+        const session = await sessionFor("udp-status", "root", cookie, "&configure=direct");
+        const result = await browser.ssh({
+          ...session,
+          command: `printf '%s\\n' '[Service]' 'Environment="TS_DEBUG_NEVER_DIRECT_UDP=true"' '' '${line}'`,
+        });
+        const disabled = directUdpDisabled("status", result.exitCode, result.output);
+        expect(disabled).toBe(expected);
+        const saved = await app.call(machineAction, "/machines", {
+          as: cookie,
+          form: {
+            intent: "recordDirectUdp",
+            node_id: machine.id,
+            machine_key: machine.machineKey,
+            disabled: String(disabled),
+          },
+        });
+        expect(statusOf(saved)).toBe(200);
+        const detail = await app.call(machineLoader, `/machines/${machine.id}`, {
+          as: cookie,
+          params: { id: machine.id },
+        });
+        expect(detail).toMatchObject({
+          node: { directUdpDisabledAt: expected ? expect.any(Number) : undefined },
+        });
+      }
     });
 
     test("rejects invalid jump requests before issuing a key", async () => {

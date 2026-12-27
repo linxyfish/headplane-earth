@@ -68,6 +68,22 @@ test("only successful SSH changes or a conclusive check update the direct UDP ba
   expect(directUdpDisabled("status", 0, "Drop-in: not configured")).toBeUndefined();
 });
 
+test.each(["\n\r", "\r\n", "\r", "\n"])(
+  "reads the final SSH runtime result with %j line endings",
+  (eol) => {
+    const prefix = [
+      "Drop-in: present (" + DIRECT_UDP_DROPIN + ")",
+      "[Service]",
+      'Environment="TS_DEBUG_NEVER_DIRECT_UDP=true"',
+      "",
+    ].join(eol);
+    const check = (last: string) => directUdpDisabled("status", 0, prefix + eol + last + eol);
+    expect(check("Runtime: TS_DEBUG_NEVER_DIRECT_UDP=true (direct UDP disabled)")).toBe(true);
+    expect(check("Runtime: default (direct UDP allowed)")).toBe(false);
+    expect(check("Runtime: unavailable (connect as root to inspect tailscaled)")).toBeUndefined();
+  },
+);
+
 test.runIf(process.platform === "linux")(
   "status reads the running process even when the drop-in disagrees",
   async () => {

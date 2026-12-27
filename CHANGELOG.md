@@ -43,6 +43,8 @@
 
 ## Fixes
 
+- **Check current status** now updates the **Direct UDP disabled** badge when Browser SSH sends a carriage return after each newline.
+
 - Require two consecutive peer-probe results before sending connection path notifications, preventing transient DERP and direct-path flips from creating repeated alerts. Stable path changes are summarized every five minutes by default and repeated changes for one device pair are collapsed. Each destination can choose a longer summary window, report only direct-to-relay degradation and pause path summaries during quiet hours. Delivery retries once after a transient failure, while separate destinations keep independent queues.
 
 - DERP checks now recognize public IPv4 addresses returned in IPv4-mapped IPv6 form by dual-stack STUN servers. Private addresses still trigger a warning.

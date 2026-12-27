@@ -50,7 +50,8 @@ export function directUdpDisabled(
 ) {
   if (code !== 0) return undefined;
   if (action !== "status") return action === "disable";
-  const result = output.trimEnd().split("\n").at(-1);
+  // Browser SSH's termWriter emits LF followed by CR for each newline.
+  const result = output.trimEnd().split(/[\r\n]+/).at(-1);
   if (result === RUNTIME_DISABLED) return true;
   if (result === RUNTIME_ALLOWED) return false;
   return undefined;
