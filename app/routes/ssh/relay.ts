@@ -39,6 +39,23 @@ export type DirectUdpAction = "disable" | "enable" | "status";
 export const DIRECT_UDP_DROPIN =
   "/etc/systemd/system/tailscaled.service.d/headplane-no-direct-udp.conf";
 
+const RUNTIME_DISABLED = "Runtime: TS_DEBUG_NEVER_DIRECT_UDP=true (direct UDP disabled)";
+const RUNTIME_ALLOWED = "Runtime: default (direct UDP allowed)";
+
+// The drop-in may be stale or overridden. Only trust the final runtime result.
+export function directUdpDisabled(
+  action: DirectUdpAction,
+  code: number | undefined,
+  output: string,
+) {
+  if (code !== 0) return undefined;
+  if (action !== "status") return action === "disable";
+  const result = output.trimEnd().split("\n").at(-1);
+  if (result === RUNTIME_DISABLED) return true;
+  if (result === RUNTIME_ALLOWED) return false;
+  return undefined;
+}
+
 const RESTART_TAILSCALED = [
   "if command -v systemd-run >/dev/null 2>&1; then",
   '  systemd-run --no-block --collect sh -c "sleep 1; exec systemctl restart tailscaled" >/dev/null',
@@ -57,21 +74,19 @@ export function directUdpPlan(action: DirectUdpAction) {
         'if [ -f "$f" ]; then',
         '  echo "Drop-in: present ($f)"',
         '  cat "$f"',
+        "  echo",
         "else",
         '  echo "Drop-in: not configured"',
         "fi",
-        "if command -v systemctl >/dev/null 2>&1; then",
-        "  pid=$(systemctl show -p MainPID --value tailscaled.service 2>/dev/null || true)",
-        '  if [ -n "$pid" ] && [ "$pid" != "0" ] && [ -r "/proc/$pid/environ" ]; then',
-        '    if tr "\\0" "\\n" < "/proc/$pid/environ" | grep -qx "TS_DEBUG_NEVER_DIRECT_UDP=true"; then',
-        '      echo "Runtime: TS_DEBUG_NEVER_DIRECT_UDP=true (direct UDP disabled)"',
-        "    else",
-        '      echo "Runtime: default (direct UDP allowed)"',
-        "    fi",
-        "  else",
-        '    echo "Runtime: unavailable (connect as root to inspect tailscaled)"',
-        "  fi",
+        "pid=$(systemctl show -p MainPID --value tailscaled.service 2>/dev/null || true)",
+        'if [ -n "$pid" ] && [ "$pid" != "0" ] && [ -r "/proc/$pid/environ" ]; then',
+        '  grep -zEx "TS_DEBUG_NEVER_DIRECT_UDP=(1|t|T|true|True|TRUE)" "/proc/$pid/environ" >/dev/null',
+        "  case $? in",
+        `    0) echo "${RUNTIME_DISABLED}"; exit 0 ;;`,
+        `    1) echo "${RUNTIME_ALLOWED}"; exit 0 ;;`,
+        "  esac",
         "fi",
+        'echo "Runtime: unavailable (connect as root to inspect tailscaled)"',
         "'",
       ].join("\n"),
     } as const;

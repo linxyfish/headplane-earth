@@ -5,6 +5,7 @@ import Link from "~/components/link";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "~/components/menu";
 import StatusCircle from "~/components/status-circle";
 import { TableCell } from "~/components/table";
+import { DirectUdpTag } from "~/components/tags/DirectUdp";
 import { ExitNodeTag } from "~/components/tags/ExitNode";
 import { ExpiryTag } from "~/components/tags/Expiry";
 import { HeadplaneAgentTag } from "~/components/tags/HeadplaneAgent";
@@ -265,6 +266,10 @@ export function uiTagsForNode(node: PopulatedNode, isAgent?: boolean) {
     uiTags.push(`peer-relay-${node.peerRelay}`);
   }
 
+  if (node.directUdpDisabledAt !== undefined) {
+    uiTags.push("direct-udp-disabled");
+  }
+
   if (node.hostInfo?.sshHostKeys && node.hostInfo?.sshHostKeys.length > 0) {
     uiTags.push("tailscale-ssh");
   }
@@ -313,6 +318,10 @@ export function mapTagsToComponents(node: PopulatedNode, uiTags: string[]) {
             state={tag.slice("peer-relay-".length) as "active" | "unauthorized" | "unconfigured"}
           />
         );
+      }
+
+      case "direct-udp-disabled": {
+        return <DirectUdpTag key={tag} updatedAt={node.directUdpDisabledAt!} />;
       }
 
       case "tailscale-ssh": {

@@ -23,7 +23,11 @@ export function PeerRelayTag({ state }: PeerRelayTagProps) {
           </>
         }
       >
-        <Chip text={t("Peer relay", "节点中继")} variant="ok" />
+        <Chip
+          text={t("Peer relay", "节点中继")}
+          variant="ok"
+          className="text-xs text-green-800 dark:text-green-300"
+        />
       </Tooltip>
     );
   }

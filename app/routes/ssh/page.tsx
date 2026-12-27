@@ -176,6 +176,8 @@ export async function loader({ request, params, context, url }: Route.LoaderArgs
     offline: false,
     node: {
       jump,
+      id: node.id,
+      machineKey: node.machineKey,
       ipAddress: node.ipAddresses[0],
       controlURL,
       preAuthKey: preAuthKey.key,
@@ -430,6 +432,8 @@ function SSHConsole({
   if (configureMode === "direct" && ipn) {
     return (
       <DirectUdpSettings
+        nodeId={node.id}
+        machineKey={node.machineKey}
         ipn={ipn}
         hostname={hostname}
         username={username}

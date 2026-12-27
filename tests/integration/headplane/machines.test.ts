@@ -46,6 +46,39 @@ describe("machines on a real tailnet", () => {
     expect((await node.machine()).user?.name).toBe("alice@");
   });
 
+  test("direct UDP settings follow the machine across both views without changing ACL tags", async () => {
+    const device = await tailnet.node({ name: "indirect", user: "alice@" });
+    const node = await device.machine();
+    const form = {
+      intent: "recordDirectUdp",
+      node_id: node.id,
+      machine_key: node.machineKey,
+      disabled: "true",
+    };
+    const detail = () =>
+      app.call(machineLoader, `/machines/${node.id}`, {
+        as: owner,
+        params: { id: node.id },
+      });
+    await waitFor("the new machine to appear in the live snapshot", async () => {
+      expect(await detail()).toMatchObject({
+        node: { id: node.id, directUdpDisabledAt: undefined },
+      });
+    });
+    expect(statusOf(await machine({ ...form, machine_key: "different" }))).toBe(409);
+    expect(statusOf(await machine(form))).toBe(200);
+    expect(await detail()).toMatchObject({ node: { directUdpDisabledAt: expect.any(Number) } });
+    const page = (await app.call(machinesLoader, "/machines", { as: owner })) as Awaited<
+      ReturnType<typeof machinesLoader>
+    >;
+    expect(page.populatedNodes.filter((n) => n.directUdpDisabledAt).map((n) => n.id)).toEqual([
+      node.id,
+    ]);
+    expect((await device.machine()).tags).toEqual(node.tags);
+    expect(statusOf(await machine({ ...form, disabled: "false" }))).toBe(200);
+    expect(await detail()).toMatchObject({ node: { directUdpDisabledAt: undefined } });
+  });
+
   test("peers see a machine by its new name after a rename", async () => {
     const web = await tailnet.node({ name: "web", user: "alice@" });
     const db = await tailnet.node({ name: "db", user: "alice@" });

@@ -16,6 +16,7 @@ export function peerRelayState(report?: DeviceReport): PeerRelayState {
 export interface PopulatedNode extends Machine {
   derpReport?: DeviceReport;
   peerRelay: PeerRelayState;
+  directUdpDisabledAt?: number;
   routes: string[];
   hostInfo?: HostInfo;
   expired: boolean;
@@ -36,6 +37,7 @@ export function mapNodes(
   nodes: Machine[],
   stats?: Record<string, HostInfo> | undefined,
   reports?: Record<string, DeviceReport>,
+  directUdp?: ReadonlyMap<string, number>,
 ): PopulatedNode[] {
   return nodes.map((node) => {
     const customRouting = {
@@ -59,6 +61,7 @@ export function mapNodes(
       hostInfo: stats?.[node.nodeKey],
       derpReport,
       peerRelay: peerRelayState(derpReport),
+      directUdpDisabledAt: directUdp?.get(node.machineKey),
       customRouting,
       expired: isNoExpiry(node.expiry) ? false : new Date(node.expiry!).getTime() < Date.now(),
     };

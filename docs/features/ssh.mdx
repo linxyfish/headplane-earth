@@ -98,6 +98,23 @@ Rebuild the Browser SSH module alongside the web app on native installations.
 - To stop relaying, choose **Disable** and confirm. This clears the port and
   endpoints. Reapply previous values manually to restore them.
 
+## Direct UDP
+
+Open **Machines → Manage → Configure direct UDP via SSH** on a Linux machine
+running systemd. Choose **Check current status** and connect as root to detect
+an existing setting. The check reads the running `tailscaled` process without
+restarting it. A successful check takes precedence over the drop-in file.
+
+The **Direct UDP disabled** badge appears in the list and machine details after
+Headplane sets `TS_DEBUG_NEVER_DIRECT_UDP=true` or detects it during a check.
+Restoring direct UDP or checking a process that allows it removes the badge.
+The badge can appear alongside **Peer relay** and does not change ACL tags.
+
+Headscale does not report this environment variable. The badge reflects the
+last successful change or conclusive check stored by Headplane. Check again
+after changes made outside Headplane or an interrupted restart. A relayed
+connection alone does not indicate that direct UDP is disabled.
+
 ## Opening a session
 
 1. In **Machines**, choose **SSH terminal** beside the server, or open its

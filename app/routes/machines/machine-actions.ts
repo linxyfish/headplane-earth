@@ -4,10 +4,12 @@ import * as v from "valibot";
 import {
   agentsContext,
   authContext,
+  dbContext,
   headscaleContext,
   headscaleLiveStoreContext,
   requestApiContext,
 } from "~/server/context";
+import { recordDirectUdp } from "~/server/db/direct-udp";
 import { isDataWithApiError } from "~/server/headscale/api/error-client";
 import { nodesResource } from "~/server/headscale/live-store";
 import { ActionError, createAction } from "~/server/web/actions";
@@ -52,10 +54,30 @@ export const machineAction = createAction({
       api,
       capabilities,
       requireNode,
+      saveDirectUdp(machineKey: string, disabled: boolean) {
+        recordDirectUdp(context.get(dbContext), machineKey, disabled);
+        liveStore.notifyMachineSettings();
+      },
       refresh: () => liveStore.refresh(nodesResource, api),
     };
   },
   intents: {
+    recordDirectUdp: {
+      capability: Capabilities.write_machines,
+      fields: {
+        node_id: probeId,
+        machine_key: v.pipe(v.string(), v.minLength(1)),
+        disabled: toggle,
+      },
+      async handler(input, { requireNode, saveDirectUdp }) {
+        const node = await requireNode(input.node_id);
+        if (input.machine_key !== node.machineKey) {
+          throw new ActionError("The SSH target has changed. Check the machine again.", 409);
+        }
+        saveDirectUdp(node.machineKey, input.disabled === "true");
+        return ok();
+      },
+    },
     peerPing: {
       capability: Capabilities.write_machines,
       fields: { source_id: probeId, target_id: probeId },

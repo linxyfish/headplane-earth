@@ -1,12 +1,16 @@
 import { useEffect, useRef, useState } from "react";
+import { useFetcher } from "react-router";
 
 import Button from "~/components/button";
 import Shell from "~/routes/auth/login/shell";
+import type { ActionResult } from "~/utils/form";
 import { useTranslation } from "~/utils/i18n";
 
-import { directUdpPlan, type DirectUdpAction } from "./relay";
+import { directUdpDisabled, directUdpPlan, type DirectUdpAction } from "./relay";
 
 interface Props {
+  nodeId: string;
+  machineKey: string;
   ipn: IPN;
   hostname: string;
   username: string;
@@ -15,7 +19,15 @@ interface Props {
 
 type Stage = "edit" | "review" | "connecting" | "running" | "done";
 
-export default function DirectUdpSettings({ ipn, hostname, username, ipAddress }: Props) {
+export default function DirectUdpSettings({
+  nodeId,
+  machineKey,
+  ipn,
+  hostname,
+  username,
+  ipAddress,
+}: Props) {
+  const save = useFetcher<ActionResult>();
   const { t } = useTranslation();
   const [action, setAction] = useState<DirectUdpAction>("disable");
   const [stage, setStage] = useState<Stage>("edit");
@@ -25,6 +37,7 @@ export default function DirectUdpSettings({ ipn, hostname, username, ipAddress }
   const session = useRef<IPNSSHSession | null>(null);
   const plan = directUdpPlan(action);
   const busy = stage === "connecting" || stage === "running";
+  const [disabled, setDisabled] = useState<boolean>();
 
   useEffect(
     () => () => {
@@ -38,7 +51,13 @@ export default function DirectUdpSettings({ ipn, hostname, username, ipAddress }
     setStage("connecting");
     setOutput("");
     setExitCode(undefined);
-    const append = (chunk: string) => setOutput((previous) => (previous + chunk).slice(-8192));
+    setDisabled(undefined);
+    // React may batch the final output chunk with onExit.
+    let transcript = "";
+    const append = (chunk: string) => {
+      transcript = (transcript + chunk).slice(-8192);
+      setOutput(transcript);
+    };
     function finish() {
       session.current = null;
       setAuthUrl(undefined);
@@ -62,7 +81,21 @@ export default function DirectUdpSettings({ ipn, hostname, username, ipAddress }
           append(chunk);
         },
         writeErrorFn: append,
-        onExit: setExitCode,
+        onExit: (code) => {
+          setExitCode(code);
+          const result = directUdpDisabled(action, code, transcript);
+          if (result === undefined) return;
+          setDisabled(result);
+          void save.submit(
+            {
+              intent: "recordDirectUdp",
+              node_id: nodeId,
+              machine_key: machineKey,
+              disabled: String(result),
+            },
+            { method: "post", action: "/machines" },
+          );
+        },
         onDone: finish,
       });
     } catch (error) {
@@ -169,7 +202,14 @@ export default function DirectUdpSettings({ ipn, hostname, username, ipAddress }
             <p role="status" className="font-medium">
               {exitCode === 0
                 ? action === "status"
-                  ? t("Status check completed.", "状态检查完成。")
+                  ? disabled === undefined
+                    ? t(
+                        "Runtime unavailable. The badge was left unchanged.",
+                        "无法读取运行状态，设备标签保持不变。",
+                      )
+                    : disabled
+                      ? t("Direct UDP is disabled.", "已禁止直连。")
+                      : t("Direct UDP is allowed.", "已允许直连。")
                   : t(
                       "Settings applied. tailscaled will restart in ~1 second; wait a few seconds before re-testing.",
                       "配置已下发，tailscaled 将在约 1 秒后重启；请稍等几秒再测速验证。",
@@ -180,6 +220,18 @@ export default function DirectUdpSettings({ ipn, hostname, username, ipAddress }
                       "未收到退出码。若 tailscaled 已触发重启，请稍等几秒后使用“检查当前状态”确认。",
                     )
                   : t("Command failed. Exit code ", "下发失败，退出码 ") + exitCode}
+            </p>
+          )}
+          {stage === "done" && disabled !== undefined && (
+            <p role="status" className="text-muted">
+              {save.state !== "idle"
+                ? t("Updating machine badge…", "正在更新设备标签…")
+                : save.data?.ok
+                  ? t("Machine badge updated.", "设备标签已更新。")
+                  : t(
+                      "Could not update the badge. Check status again.",
+                      "设备标签更新失败，请重新检查当前状态。",
+                    )}
             </p>
           )}
           {output && (
@@ -228,6 +280,7 @@ export default function DirectUdpSettings({ ipn, hostname, username, ipAddress }
           {stage === "done" && (
             <Button
               className="min-h-11"
+              disabled={save.state !== "idle"}
               onClick={() => {
                 setOutput("");
                 setStage("edit");

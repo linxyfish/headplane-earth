@@ -20,11 +20,13 @@ import {
   agentsContext,
   appConfigContext,
   authContext,
+  dbContext,
   headscaleConfigContext,
   headscaleContext,
   headscaleLiveStoreContext,
   requestApiContext,
 } from "~/server/context";
+import { directUdpSettings } from "~/server/db/direct-udp";
 import {
   probeResource,
   derpResource,
@@ -87,7 +89,12 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   const stats = statsResult.status === "fulfilled" ? statsResult.value : undefined;
   const policy = policyResult.status === "fulfilled" ? policyResult.value.policy : undefined;
   const reports = typeof latency === "string" ? undefined : latency;
-  const populatedNodes = mapNodes(nodes, stats, reports?.reports);
+  const populatedNodes = mapNodes(
+    nodes,
+    stats,
+    reports?.reports,
+    directUdpSettings(context.get(dbContext)),
+  );
   const supportsNodeOwnerChange = !headscale.capabilities.nodeOwnerIsImmutable;
   const supportsDisablingKeyExpiry = headscale.capabilities.keyExpiryCanBeDisabled;
   const agentSync = agents?.lastSync();
@@ -148,6 +155,7 @@ const ROUTE_MATCH: Record<string, (n: PopulatedNode) => boolean> = {
     n.customRouting.subnetApprovedRoutes.length > 0 ||
     n.customRouting.subnetWaitingRoutes.length > 0,
   "peer-relay": (n) => n.peerRelay !== "none",
+  "direct-udp-disabled": (n) => n.directUdpDisabledAt !== undefined,
 };
 
 export default function Page({ loaderData }: Route.ComponentProps) {

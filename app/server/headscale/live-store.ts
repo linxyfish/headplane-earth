@@ -80,6 +80,7 @@ export const HEALTH_KEY = "health";
 export interface LiveStore {
   get<T>(resource: ResourceDefinition<T>, apiClient: HeadscaleClient): Promise<Snapshot<T>>;
   refresh<T>(resource: ResourceDefinition<T>, apiClient: HeadscaleClient): Promise<void>;
+  notifyMachineSettings(): void;
   getVersions(): Record<string, string>;
   subscribe(listener: ChangeListener): () => void;
   dispose(): void;
@@ -217,6 +218,11 @@ export function createLiveStore(resources: ResourceDefinition<unknown>[]): LiveS
       }
 
       await fetchResource(def, apiClient);
+    },
+
+    // Local SSH observations change without changing the Headscale node snapshot.
+    notifyMachineSettings() {
+      notifyListeners("machine-settings", String(++versionCounter));
     },
 
     getVersions(): Record<string, string> {

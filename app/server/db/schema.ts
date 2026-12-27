@@ -23,6 +23,11 @@ export const derpDeployments = sqliteTable("derp_deployments", {
   result: text("result", { mode: "json" }).$type<ProbeResult>(),
 });
 
+export const directUdpOverrides = sqliteTable("direct_udp_overrides", {
+  machineKey: text("machine_key").primaryKey(),
+  updatedAt: integer("updated_at").notNull(),
+});
+
 export const hostInfo = sqliteTable("host_info", {
   host_id: text("host_id").primaryKey(),
   payload: text("payload", { mode: "json" }).$type<HostInfo>(),

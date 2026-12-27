@@ -10,11 +10,13 @@ import StatusCircle from "~/components/status-circle";
 import {
   agentsContext,
   authContext,
+  dbContext,
   headscaleConfigContext,
   headscaleContext,
   headscaleLiveStoreContext,
   requestApiContext,
 } from "~/server/context";
+import { directUdpSettings } from "~/server/db/direct-udp";
 import {
   probeResource,
   derpResource,
@@ -80,7 +82,12 @@ export async function loader({ request, params, context }: Route.LoaderArgs) {
     derp.status === "fulfilled" && typeof derp.value.data !== "string"
       ? derp.value.data
       : undefined;
-  const [enhancedNode] = mapNodes([node], stats, reports?.reports);
+  const [enhancedNode] = mapNodes(
+    [node],
+    stats,
+    reports?.reports,
+    directUdpSettings(context.get(dbContext)),
+  );
   const [samples, probes] = await Promise.all([
     headscaleLiveStore.get(trafficResource(), api),
     headscaleLiveStore.get(probeResource(), api),

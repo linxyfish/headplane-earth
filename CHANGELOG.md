@@ -7,6 +7,7 @@
 
 ## Changes
 
+- Machines shows a **Direct UDP disabled** badge after a successful SSH configuration change or status check. Use **Check current status** to detect an existing setting or refresh the badge after an external change.
 - Browser SSH starts downloading and compiling its client while the username prompt is open. Submitting the form reuses the download. Production builds compress and version the client and terminal fonts, which load in parallel during connection.
 - In Machines → DERP management, toggle the official Tailscale DERP map source (`https://controlplane.tailscale.com/derpmap/default`) in Headscale's `derp.urls` while preserving custom URLs, `derp.paths`, policy regions and embedded DERP. Disabling requires at least one remaining DERP source and rolls back automatically if a managed Headscale restart fails.
 - In Machines → DERP management, choose Linux Docker to download a relay installer and region YAML, check the public endpoint and publish it with a Linux region name. Choose direct HTTPS or a local reverse proxy.
