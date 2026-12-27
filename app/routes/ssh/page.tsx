@@ -20,20 +20,22 @@ import { Capabilities } from "~/server/web/roles";
 import { useTranslation } from "~/utils/i18n";
 
 import type { Route } from "./+types/page";
+import { sshAsset, terminalFonts } from "./assets";
 import DirectUdpSettings from "./direct-udp-settings";
 import { isSSHError, SSHError, sshErrors } from "./errors";
 import Ghostty from "./ghostty.client";
 import RelaySettings from "./relay-settings";
 import UserPrompt from "./user-prompt";
-import { connectTailnet, MissingWasmError } from "./wasm.client";
+import { connectTailnet, MissingWasmError, prepareSSH } from "./wasm.client";
 
 type ConfigureMode = "relay" | "direct" | null;
 
 const SSH_PREAUTH_KEY_TTL_MS = 10 * 60 * 1000;
 
-export const shouldRevalidate: ShouldRevalidateFunction = () => {
-  return false;
-};
+// A change of destination needs a fresh one-time key. Background refreshes
+// must leave an active terminal and its existing credentials alone.
+export const shouldRevalidate: ShouldRevalidateFunction = ({ currentUrl, nextUrl }) =>
+  currentUrl.pathname !== nextUrl.pathname || currentUrl.search !== nextUrl.search;
 
 export async function loader({ request, params, context, url }: Route.LoaderArgs) {
   const agents = context.get(agentsContext);
@@ -205,8 +207,16 @@ function generateHostname(username: string) {
 export default function Page({ loaderData }: Route.ComponentProps) {
   const { t } = useTranslation();
   const { hostname, username, offline, node, configureMode, compatibilityWarning } = loaderData;
-  const wasmUrl = useHref("/hp_ssh.wasm");
-  preload(wasmUrl, { as: "fetch", type: "application/wasm", crossOrigin: "anonymous" });
+  const wasmUrl = useHref("/" + sshAsset("hp_ssh.wasm"));
+  const wasmHelperUrl = useHref("/" + sshAsset("wasm_exec.js"));
+  if (!offline) {
+    preload(wasmUrl, { as: "fetch", type: "application/wasm", crossOrigin: "anonymous" });
+    preload(wasmHelperUrl, { as: "script", crossOrigin: "anonymous" });
+  }
+  useEffect(() => {
+    // Only warm public assets. No key is issued until the form is submitted.
+    if (!offline && !username) void prepareSSH(wasmUrl).catch(() => {});
+  }, [offline, username, wasmUrl]);
 
   if (offline) {
     return (
@@ -249,7 +259,9 @@ export default function Page({ loaderData }: Route.ComponentProps) {
         hostname={hostname}
         username={username}
         node={node}
+        key={node.ephemeralHostname}
         wasmUrl={wasmUrl}
+        wasmHelperUrl={wasmHelperUrl}
       />
     </>
   );
@@ -295,15 +307,28 @@ function SSHConsole({
   username,
   node,
   wasmUrl,
+  wasmHelperUrl,
 }: {
   configureMode: ConfigureMode;
   hostname: string;
   username: string;
   wasmUrl: string;
+  wasmHelperUrl: string;
   node: NonNullable<Route.ComponentProps["loaderData"]["node"]>;
 }) {
   const { t } = useTranslation();
   const { jump } = node;
+  const assetBase = useHref("/").replace(/\/?$/, "/");
+  // Restty requests fonts in sequence. Overlap their fetches with the join.
+  if (!configureMode) {
+    for (const { file } of terminalFonts) {
+      preload(assetBase + sshAsset(file), {
+        as: "fetch",
+        crossOrigin: "anonymous",
+        fetchPriority: "low",
+      });
+    }
+  }
   const [forwarding, setForwarding] = useState(false);
   const onProgress = useCallback((message: string) => {
     if (message === "Forwarding to target…") {
@@ -317,8 +342,7 @@ function SSHConsole({
   const [failed, setFailed] = useState(false);
   const [isWasmMissing, setIsWasmMissing] = useState(false);
   const [authUrl, setAuthUrl] = useState<string>();
-  const [status, setStatus] = useState(t("Joining Tailnet…", "正在加入网络…"));
-  const wasmHelperUrl = useHref("/wasm_exec.js");
+  const [status, setStatus] = useState(t("Loading SSH client…", "正在加载 SSH 客户端…"));
 
   // Stable, so the terminal isn't torn down and reconnected on re-render.
   const showTerminal = useCallback(() => {
@@ -345,6 +369,11 @@ function SSHConsole({
       hostname: node.ephemeralHostname,
       wasmUrl,
       wasmHelperUrl,
+      onJoining: () => {
+        if (cancelled) return false;
+        setStatus(t("Joining Tailnet…", "正在加入网络…"));
+        return true;
+      },
       onPanic: (error) => {
         if (cancelled) return;
         setFailed(true);
@@ -465,6 +494,7 @@ function SSHConsole({
 
       {ipn && (
         <Ghostty
+          assetBase={assetBase}
           ipn={ipn}
           username={username}
           ipAddress={node.ipAddress}

@@ -120,8 +120,10 @@ Rebuild the Browser SSH module alongside the web app on native installations.
 
 ## How it works
 
-1. The browser loads a Tailscale client built for WebAssembly, which joins the
-   tailnet with a pre-auth key for the person's Headscale user.
+1. While the username prompt is open, the browser downloads and compiles the
+   WebAssembly client. Submitting the form keeps that download running. Headplane
+   checks access and issues a new single-use pre-auth key for the session. The
+   browser then joins the tailnet as a temporary node.
 2. It connects to the machine over the tailnet, and Tailscale SSH on the
    machine checks the `ssh` rules in the ACL policy to decide whether that user
    may log in as the requested Linux user.
@@ -186,6 +188,23 @@ removed, so go back to the machine list and open it again.
 
 Headplane checks that the machine is connected before starting a session. If
 it isn't, an error page offers **Try again** once the machine is back online.
+
+### Slow startup
+
+During **Loading SSH client**, check the network request for `hp_ssh.wasm`.
+Production builds precompress the module, Go helper and terminal fonts. Each
+file has its own content version. Deploy the full client directory with its
+matching server. Forward `Accept-Encoding` and preserve `Content-Encoding` and
+`Vary`. Include the query string in proxy cache keys. Cache only these public
+resources, never SSH pages or their loader responses. Terminal sessions load
+fonts in parallel while connecting. Settings screens skip the font downloads.
+
+During **Joining Tailnet**, check the connection to Headscale and its node
+update latency. Each session registers a separate node, even with a warm
+browser cache. On small Headscale 0.30 networks, test a shorter
+`tuning.node_store_batch_timeout` (100 ms) and `tuning.batch_change_delay`
+(50 ms) together. Monitor CPU and control traffic as shorter intervals can
+increase both. Revert to the previous intervals if load rises too far.
 
 ### Connection fails or hangs
 

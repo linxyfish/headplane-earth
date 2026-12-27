@@ -1,8 +1,9 @@
 import { useEffect, useRef } from "react";
-import { useHref } from "react-router";
 import { Restty } from "restty";
 import type { GhosttyTheme } from "restty";
 import type { PtyTransport } from "restty/internal";
+
+import { sshAsset, terminalFonts } from "./assets";
 
 // Ghostty's default canvas background is rgb(20,23,26) — a dark gray, not black.
 // Override it so the terminal matches the page and pane container backgrounds.
@@ -84,6 +85,7 @@ function createSSHTransport(
 }
 
 interface GhosttyProps {
+  assetBase: string;
   jump?: Parameters<IPN["ssh"]>[2]["jump"];
   onProgress: (message: string) => void;
   ipn: IPN;
@@ -95,6 +97,7 @@ interface GhosttyProps {
 }
 
 export default function Ghostty({
+  assetBase,
   ipn,
   ipAddress,
   username,
@@ -105,7 +108,6 @@ export default function Ghostty({
   onProgress,
 }: GhosttyProps) {
   const divRef = useRef<HTMLDivElement>(null);
-  const fontBase = useHref("/fonts");
 
   useEffect(() => {
     if (!divRef.current) return;
@@ -135,32 +137,10 @@ export default function Ghostty({
       terminal: {
         fontSize: 20,
         ligatures: true,
-        fonts: [
-          {
-            url: `${fontBase}/JetBrainsMonoNLNerdFontMono-Regular.ttf`,
-            name: "JetBrains Mono Nerd Font",
-          },
-          {
-            url: `${fontBase}/JetBrainsMonoNLNerdFontMono-Bold.ttf`,
-            name: "JetBrains Mono Nerd Font Bold",
-            weight: 700,
-          },
-          {
-            url: `${fontBase}/JetBrainsMonoNLNerdFontMono-Italic.ttf`,
-            name: "JetBrains Mono Nerd Font Italic",
-            style: "italic",
-          },
-          {
-            url: `${fontBase}/JetBrainsMonoNLNerdFontMono-BoldItalic.ttf`,
-            name: "JetBrains Mono Nerd Font Bold Italic",
-            weight: 700,
-            style: "italic",
-          },
-          {
-            url: `${fontBase}/SymbolsNerdFontMono-Regular.ttf`,
-            name: "Symbols Nerd Font",
-          },
-        ],
+        fonts: terminalFonts.map(({ file, ...font }) => ({
+          ...font,
+          url: assetBase + sshAsset(file),
+        })),
       },
       services: {
         ptyTransport: transport,
@@ -174,7 +154,17 @@ export default function Ghostty({
     return () => {
       restty.destroy();
     };
-  }, [ipn, ipAddress, username, onConnected, onDisconnected, onOutput, fontBase, jump, onProgress]);
+  }, [
+    ipn,
+    ipAddress,
+    username,
+    onConnected,
+    onDisconnected,
+    onOutput,
+    assetBase,
+    jump,
+    onProgress,
+  ]);
 
   return <div className="min-h-0 min-w-0 flex-1 overflow-hidden bg-black" ref={divRef} />;
 }

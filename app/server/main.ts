@@ -73,6 +73,7 @@ startHttpServer({
     basename: config.server.base_path,
     staticRoot: clientDir,
     immutableAssets: true,
+    sshAssets: __SSH_ASSETS__,
     assetManifest: {
       path: runtimeBuild.assets.url,
       body: `window.__reactRouterManifest=${JSON.stringify(runtimeBuild.assets)};`,

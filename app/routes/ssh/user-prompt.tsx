@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Form } from "react-router";
+import { Form, useNavigation, useSearchParams } from "react-router";
 
 import Button from "~/components/button";
 import { controlClass } from "~/components/field";
@@ -23,6 +23,8 @@ export default function UserPrompt({
   sshReported,
   jumpHosts,
 }: UserPromptProps) {
+  const [params, setParams] = useSearchParams();
+  const pending = useNavigation().state !== "idle";
   const [jumpId, setJumpId] = useState("");
   const jump = jumpHosts?.find((host) => host.id === jumpId);
   const { t } = useTranslation();
@@ -64,25 +66,19 @@ export default function UserPrompt({
         className="flex flex-col gap-3"
         method="GET"
         onSubmit={(e) => {
-          const formData = new FormData(e.currentTarget);
-          const username = formData.get("user");
-          if (!username) {
-            e.preventDefault();
-            return;
-          }
-
-          // The page needs a full reload to start the SSH connection, since
-          // revalidation is disabled for this route.
           e.preventDefault();
-          const url = new URL(window.location.href);
-          const user = username.toString().trim();
+          if (pending) return;
+          const formData = new FormData(e.currentTarget);
+          const user = formData.get("user")?.toString().trim();
           if (!user) return;
-          url.searchParams.set("user", user);
+          const next = new URLSearchParams(params);
+          next.set("user", user);
           if (jump) {
-            url.searchParams.set("jump", jump.id);
-            url.searchParams.set("jumpUser", formData.get("jumpUser")?.toString().trim() || user);
+            next.set("jump", jump.id);
+            next.set("jumpUser", formData.get("jumpUser")?.toString().trim() || user);
           }
-          window.location.assign(url.toString());
+          // Keep the document (and its in-flight WASM download) alive.
+          setParams(next, { replace: true });
         }}
       >
         <Input
@@ -158,12 +154,14 @@ export default function UserPrompt({
             )}
           </>
         )}
-        <Button className="min-h-11 w-full" type="submit" variant="primary">
-          {configureMode === "relay"
-            ? t("Configure Peer Relay", "配置 Peer Relay")
-            : configureMode === "direct"
-              ? t("Configure direct UDP", "配置禁直连")
-              : t("Connect to terminal", "连接终端")}
+        <Button className="min-h-11 w-full" type="submit" variant="primary" disabled={pending}>
+          {pending
+            ? t("Connecting…", "连接中…")
+            : configureMode === "relay"
+              ? t("Configure Peer Relay", "配置 Peer Relay")
+              : configureMode === "direct"
+                ? t("Configure direct UDP", "配置禁直连")
+                : t("Connect to terminal", "连接终端")}
         </Button>
       </Form>
       <p className="text-muted mt-6 text-sm">

@@ -1,11 +1,15 @@
 import { execSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { gzipSync } from "node:zlib";
 
 import { reactRouter } from "@react-router/dev/vite";
 import tailwindcss from "@tailwindcss/vite";
 import { cn } from "cn/vite";
-import { defineConfig } from "vite";
+import { defineConfig, type UserConfig } from "vite";
 
+import { terminalFonts } from "./app/routes/ssh/assets";
 import { headplaneDevServer } from "./runtime/vite-plugin";
 
 const PROD_ENTRY = "./app/server/main.ts";
@@ -36,7 +40,22 @@ if (!VERSION) {
   throw new Error("Unable to determine version");
 }
 
-export default defineConfig(({ command }) => {
+export default defineConfig(async ({ command }): Promise<UserConfig> => {
+  // Some distributions omit Browser SSH. Hash the actual bytes, independently
+  // of release tags, so unchanged assets survive upgrades in the browser cache.
+  const sshAssets: Record<string, string> = {};
+  const sources = new Map<string, Buffer>();
+  if (
+    command === "build" &&
+    existsSync("public/hp_ssh.wasm") &&
+    existsSync("public/wasm_exec.js")
+  ) {
+    for (const file of ["hp_ssh.wasm", "wasm_exec.js", ...terminalFonts.map((font) => font.file)]) {
+      const bytes = await readFile("public/" + file);
+      sshAssets[file] = createHash("sha256").update(bytes).digest("hex").slice(0, 20);
+      sources.set(file, bytes);
+    }
+  }
   const ssrNoExternal = command === "build" ? true : REACT_ROUTER_SSR_NO_EXTERNAL;
 
   return {
@@ -47,6 +66,20 @@ export default defineConfig(({ command }) => {
         entry: DEV_ENTRY,
         publicDir: new URL("./public", import.meta.url).pathname,
       }),
+      {
+        name: "headplane:compress-ssh",
+        apply: "build",
+        generateBundle() {
+          if (this.environment.name !== "client") return;
+          for (const [file, bytes] of sources) {
+            this.emitFile({
+              type: "asset",
+              fileName: file + "." + sshAssets[file] + ".gz",
+              source: gzipSync(bytes),
+            });
+          }
+        },
+      },
       reactRouter(),
       tailwindcss(),
       cn({
@@ -102,6 +135,7 @@ export default defineConfig(({ command }) => {
       noExternal: ssrNoExternal,
     },
     define: {
+      __SSH_ASSETS__: JSON.stringify(sshAssets),
       __VERSION__: JSON.stringify(isNext ? `${VERSION}-next` : VERSION),
     },
   };

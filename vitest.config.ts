@@ -76,6 +76,7 @@ export default defineConfig({
     },
   },
   define: {
+    __SSH_ASSETS__: JSON.stringify({}),
     __VERSION__: JSON.stringify(isNext ? `${version}-next` : version),
   },
 });

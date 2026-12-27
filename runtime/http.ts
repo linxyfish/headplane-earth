@@ -47,11 +47,23 @@ const defaultLogger: Logger = {
   error: (msg, ...args) => runtimePino.error({ component: "runtime" }, msg, ...args),
 };
 
+function acceptsGzip(header = "") {
+  let wildcard = false;
+  for (const entry of header.toLowerCase().split(",")) {
+    const [encoding, quality] = entry.trim().split(/\s*;\s*q\s*=\s*/);
+    const allowed = quality === undefined || Number(quality) > 0;
+    if (encoding === "gzip") return allowed;
+    if (encoding === "*") wildcard = allowed;
+  }
+  return wildcard;
+}
+
 export interface StaticOptions {
   root: string;
   basename: string;
   assetsDir: string;
   immutableAssets: boolean;
+  sshAssets?: Record<string, string>;
 }
 
 /**
@@ -68,9 +80,11 @@ function createStaticHandler(opts: StaticOptions) {
     if (req.method !== "GET" && req.method !== "HEAD") return false;
     if (!req.url) return false;
 
+    const url = URL.parse(req.url, "http://localhost");
+    if (!url) return false;
     let pathname: string;
     try {
-      pathname = decodeURIComponent(new URL(req.url, "http://localhost").pathname);
+      pathname = decodeURIComponent(url.pathname);
     } catch {
       return false;
     }
@@ -91,7 +105,25 @@ function createStaticHandler(opts: StaticOptions) {
     }
     if (!st.isFile()) return false;
 
-    const isAsset = pathname.startsWith(assetsPrefix);
+    const version =
+      opts.sshAssets && Object.hasOwn(opts.sshAssets, rel) ? opts.sshAssets[rel] : undefined;
+    const versioned = version && url.searchParams.get("v") === version;
+    const isAsset = pathname.startsWith(assetsPrefix) || versioned;
+
+    // Negotiate only build-generated files. Streaming WASM needs the original MIME type.
+    let source = file;
+    if (version) {
+      res.setHeader("Vary", "Accept-Encoding");
+      if (acceptsGzip(req.headers["accept-encoding"])) {
+        const compressed = file + "." + version + ".gz";
+        const info = await stat(compressed).catch(() => undefined);
+        if (info?.isFile()) {
+          source = compressed;
+          st = info;
+          res.setHeader("Content-Encoding", "gzip");
+        }
+      }
+    }
 
     // Dev serves unhashed files that are rewritten in place, so a rebuild is
     // invisible to anything holding a copy. Revalidate instead of pinning.
@@ -121,7 +153,7 @@ function createStaticHandler(opts: StaticOptions) {
       return true;
     }
 
-    await pipeline(createReadStream(file), res);
+    await pipeline(createReadStream(source), res);
 
     return true;
   };
@@ -155,6 +187,7 @@ export interface ListenerOptions {
   staticRoot?: string;
   assetsDir?: string;
   immutableAssets?: boolean;
+  sshAssets?: Record<string, string>;
   assetManifest?: { path: string; body: string };
   requestListener: RequestListener;
   logger?: Logger;
@@ -169,6 +202,7 @@ export function composeListener(opts: ListenerOptions): RequestListener {
         basename,
         assetsDir: opts.assetsDir ?? "assets",
         immutableAssets: opts.immutableAssets ?? true,
+        sshAssets: opts.sshAssets,
       })
     : null;
 
