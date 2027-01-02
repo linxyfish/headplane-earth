@@ -1,4 +1,5 @@
 import { CloudOff } from "lucide-react";
+import type { ReactNode } from "react";
 import { Outlet, redirect, type ShouldRevalidateFunction, useRouteLoaderData } from "react-router";
 
 import Callout from "~/components/callout";
@@ -23,6 +24,7 @@ import ErrorPage from "./error-page";
 import Footer from "./footer";
 import Header from "./header";
 import Scrollbar from "./scrollbar";
+import { MobileNavigation, Sidebar } from "./sidebar";
 
 export const shouldRevalidate: ShouldRevalidateFunction = ({
   currentUrl,
@@ -130,39 +132,54 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   }
 }
 
-export default function AppLayout({ loaderData }: Route.ComponentProps) {
-  const { t } = useTranslation();
+function AppShell({
+  data,
+  children,
+}: {
+  data: Route.ComponentProps["loaderData"];
+  children: ReactNode;
+}) {
+  const navigation = { access: data.access, configAvailable: data.configAvailable };
   return (
     <>
-      <Header
-        access={loaderData.access}
-        configAvailable={loaderData.configAvailable}
-        user={loaderData.user}
-      />
-      <main className="container mt-4 mb-24 overscroll-contain">
-        {!loaderData.isHealthy && (
-          <Callout
-            className="mb-4"
-            icon={<CloudOff />}
-            title={t("Can't reach Headscale", "无法连接 Headscale")}
-            variant="error"
-          >
-            {t(
-              "Some data may be out of date, and changes won't save until it's back.",
-              "部分数据可能已过时，服务恢复前无法保存更改。",
-            )}
-          </Callout>
+      <Header user={data.user}>{data.access.ui && <MobileNavigation {...navigation} />}</Header>
+      <div className="container flex items-start gap-8">
+        {data.access.ui && (
+          <aside className="border-line sticky top-14 hidden max-h-[calc(100dvh-7rem)] w-52 shrink-0 overflow-y-auto overscroll-contain border-r py-4 pr-4 pl-1 lg:block xl:w-56">
+            <Sidebar {...navigation} />
+          </aside>
         )}
-        <Outlet />
-      </main>
-      <Footer isDebug={loaderData.isDebug} baseUrl={loaderData.baseUrl} />
+        <main className="mt-5 mb-24 min-w-0 flex-1 overscroll-contain">{children}</main>
+      </div>
+      <Footer isDebug={data.isDebug} baseUrl={data.baseUrl} />
       <Scrollbar />
     </>
   );
 }
 
-// Child routes without their own boundary land here. Keep the header when
-// the layout's data loaded, so a broken page doesn't take the app down.
+export default function AppLayout({ loaderData }: Route.ComponentProps) {
+  const { t } = useTranslation();
+  return (
+    <AppShell data={loaderData}>
+      {!loaderData.isHealthy && (
+        <Callout
+          className="mb-4"
+          icon={<CloudOff />}
+          title={t("Can't reach Headscale", "无法连接 Headscale")}
+          variant="error"
+        >
+          {t(
+            "Some data may be out of date, and changes won't save until it's back.",
+            "部分数据可能已过时，服务恢复前无法保存更改。",
+          )}
+        </Callout>
+      )}
+      <Outlet />
+    </AppShell>
+  );
+}
+
+// Keep navigation available when a child route fails.
 export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
   const data = useRouteLoaderData<typeof loader>("layout/app");
   if (!data) {
@@ -170,13 +187,8 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
   }
 
   return (
-    <>
-      <Header access={data.access} configAvailable={data.configAvailable} user={data.user} />
-      <main className="container mt-4 mb-24">
-        <PageError error={error} />
-      </main>
-      <Footer baseUrl={data.baseUrl} isDebug={data.isDebug} />
-      <Scrollbar />
-    </>
+    <AppShell data={data}>
+      <PageError error={error} />
+    </AppShell>
   );
 }

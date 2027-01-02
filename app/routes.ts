@@ -26,10 +26,8 @@ export default [
   // All the main logged-in routes
   layout("layout/app.tsx", [
     // Keep bookmarked URLs and form actions stable across navigation changes.
-    layout("routes/machines/layout.tsx", [
-      route("/machines", "routes/machines/overview.tsx"),
-      route("/derp", "routes/derp/overview.tsx"),
-    ]),
+    route("/machines", "routes/machines/overview.tsx"),
+    route("/derp", "routes/derp/overview.tsx"),
     route("/machines/:id", "routes/machines/machine.tsx"),
     route("/acls", "routes/acls/overview.tsx"),
     route("/dns", "routes/dns/overview.tsx"),

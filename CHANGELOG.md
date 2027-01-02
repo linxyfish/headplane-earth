@@ -2,11 +2,14 @@
 
 ## Upgrading
 
+- Upgrade Headscale DIY before using per-device DERP preferences and database weights. Remove `derpNodePreferences` and `derpRegionScores` from the policy before downgrading.
 - To edit auth keys in place, upgrade the Headscale DIY server to a build with auth key updates. Older servers continue to offer the operations they support.
 - If UDP port `52232` is already in use, set `integration.agent.udp_port` to a free port or use `0` to keep automatic selection. Remove any bind mount that replaces the bundled agent before switching to it.
 
 ## Changes
 
+- Dashboard navigation now appears in a left sidebar. The current page stays highlighted, including on machine details and settings pages. On small screens, open the menu at the top left.
+- DERP management previews and imports local region files into database policies. Each device can prefer one region or use automatic weighted selection.
 - Machines shows a **Direct UDP disabled** badge after a successful SSH configuration change or status check. Use **Check current status** to detect an existing setting or refresh the badge after an external change.
 - Browser SSH starts downloading and compiling its client while the username prompt is open. Submitting the form reuses the download. Production builds compress and version the client and terminal fonts, which load in parallel during connection.
 - In Machines → DERP management, toggle the official Tailscale DERP map source (`https://controlplane.tailscale.com/derpmap/default`) in Headscale's `derp.urls` while preserving custom URLs, `derp.paths`, policy regions and embedded DERP. Disabling requires at least one remaining DERP source and rolls back automatically if a managed Headscale restart fails.

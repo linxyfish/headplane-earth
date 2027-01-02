@@ -27,6 +27,7 @@ import {
   checkedRelay,
   DerpPolicyError,
   readDerpPolicy,
+  setDerpPreference,
   validDerpHost,
   type Change,
   type Region,
@@ -113,11 +114,17 @@ async function snapshot(context: Readonly<RouterContextProvider>, api: Headscale
     reason = error.message;
   }
   const revision = policy ? createHash("sha256").update(policy.text).digest("hex") : "";
+  const eligible = new Set(
+    typeof report === "string"
+      ? []
+      : report.regions.filter((r) => r.canPrefer && !r.noMeasure && r.servers > 0).map((r) => r.id),
+  );
   const observed = (live ?? []).map(({ id, code, servers, noMeasure }) => ({
     id,
     code,
     servers,
     noMeasure,
+    canPrefer: eligible.has(id),
     sample: samples.get(id),
   }));
   const hs = context.get(headscaleConfigContext);
@@ -151,12 +158,27 @@ async function snapshot(context: Readonly<RouterContextProvider>, api: Headscale
     reason,
     source,
     observed,
+    report: typeof report === "string" ? null : report,
+    supportsPreferences: typeof report !== "string" && report.supportsDerpPreferences === true,
     files,
     publishMode,
     publishRevision,
     officialSource,
     canDisableOfficialSource,
   };
+}
+
+async function preview(
+  context: Readonly<RouterContextProvider>,
+  state: Awaited<ReturnType<typeof snapshot>>,
+) {
+  if (!state.policy || state.reason || !state.report) return null;
+  return context.get(headscaleConfigContext).previewDerpImport({
+    policy: state.policy,
+    reported: state.reported,
+    supportsScores: state.supportsPreferences,
+    remoteDir: context.get(appConfigContext).headscale.derp_map_dir,
+  });
 }
 
 export async function loader({ request, context }: Route.LoaderArgs) {
@@ -167,6 +189,26 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   const reason = auth.can(principal, write)
     ? state.reason
     : "You need network and policy write access to edit regions.";
+  const machines =
+    state.supportsPreferences && auth.can(principal, Capabilities.read_machines)
+      ? await api.nodes.list()
+      : [];
+  const devices = machines.map((machine) => ({
+    id: String(machine.id),
+    name: machine.givenName || machine.name,
+    address: machine.ipAddresses?.[0],
+    online: machine.online,
+    home: state.report?.reports[machine.nodeKey]?.homeDerp || null,
+    preference: state.policy?.preferences[machine.id] ?? null,
+  }));
+  let importError: string | null = null;
+  const plan = reason
+    ? null
+    : await preview(context, state).catch((error) => {
+        importError =
+          error instanceof DerpPolicyError ? error.message : "Failed to read mounted DERP files.";
+        return null;
+      });
   const merged = new Map(state.reported.map((r) => [r.id, r]));
   for (const region of state.policy?.regions ?? []) {
     const editable = !reason && region.editable && merged.get(region.id)?.source !== "embedded";
@@ -176,6 +218,19 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   return {
     url: state.url,
     canCheck: canWrite,
+    devices,
+    supportsPreferences: state.supportsPreferences,
+    scores: state.policy?.scores ?? {},
+    importError: importError as string | null,
+    importPlan: plan
+      ? {
+          revision: plan.revision,
+          files: plan.files,
+          regions: plan.regions,
+          endpoints: plan.endpoints,
+          scores: plan.scores,
+        }
+      : null,
     source: state.source,
     publishMode: canWrite ? state.publishMode : null,
     publishRevision: state.publishRevision,
@@ -235,6 +290,8 @@ async function save(
   api: HeadscaleClient,
   change:
     | (Change & { revision: string })
+    | { intent: "importDerp"; revision: string }
+    | { intent: "preferDerp"; revision: string; node: string; region: string }
     | {
         intent: "publishChecked";
         id: string;
@@ -311,9 +368,29 @@ async function save(
       change = create;
     }
     if (!policy || reason) throw new ActionError(reason ?? "Policy unavailable.", 403);
-    if (revision !== change.revision)
+    let next: string;
+    if (change.intent === "importDerp") {
+      const plan = await preview(context, state);
+      if (!plan || plan.revision !== change.revision)
+        throw new ActionError("DERP files or policy changed. Refresh and review the import.", 409);
+      next = plan.next;
+    } else {
+      if (revision !== change.revision)
+        throw new ActionError("The policy changed. Reload and retry.", 409);
+      if (change.intent === "preferDerp") {
+        if (!state.supportsPreferences)
+          throw new ActionError("Upgrade Headscale for device preferences.", 403);
+        const nodeId = change.node;
+        const region = change.region === "auto" ? null : Number(change.region);
+        if (region !== null && !state.observed.some((r) => r.id === region && r.canPrefer))
+          throw new ActionError("Choose a measurable DERP region.", 409);
+        if (!(await api.nodes.list()).some((n) => String(n.id) === nodeId))
+          throw new ActionError("Device no longer exists.", 409);
+        next = setDerpPreference(policy, nodeId, region);
+      } else next = changeDerpPolicy(policy, change, reported);
+    }
+    if ((await api.policy.get()).policy !== policy.text)
       throw new ActionError("The policy changed. Reload and retry.", 409);
-    const next = changeDerpPolicy(policy, change, reported);
     // A policy write can precede propagation. The page shows map membership separately.
     if (next === policy.text) throw new ActionError("No changes to save.");
     await api.policy.set(next);
@@ -483,6 +560,19 @@ export const action = createAction({
     return { principal, api, context };
   },
   intents: {
+    importDerp: {
+      fields: { revision: v.string() },
+      handler: (input, { context, api }) => save(context, api, { ...input, intent: "importDerp" }),
+    },
+    preferDerp: {
+      capability: Capabilities.read_machines,
+      fields: {
+        revision: v.string(),
+        node: v.pipe(v.string(), v.regex(/^[1-9]\d{0,19}$/)),
+        region: v.pipe(v.string(), v.regex(/^(auto|[1-9]\d{0,4})$/)),
+      },
+      handler: (input, { context, api }) => save(context, api, { ...input, intent: "preferDerp" }),
+    },
     toggleOfficialSource: {
       fields: {
         enabled: v.pipe(

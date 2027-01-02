@@ -16,6 +16,7 @@ export interface TailnetOptions {
   headscaleConfig?: Record<string, unknown>;
   records?: Array<{ name: string; type: string; value: string }>;
   policyFile?: string;
+  derpFiles?: Record<string, string>;
 }
 
 export type Tailnet = Awaited<ReturnType<typeof createTailnet>>;
@@ -32,6 +33,7 @@ export async function createTailnet(options: TailnetOptions = {}) {
     diyImage: options.diyImage,
     records: options.records,
     policyFile: options.policyFile,
+    derpFiles: options.derpFiles,
     tls: true,
   });
 

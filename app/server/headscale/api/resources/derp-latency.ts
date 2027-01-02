@@ -58,6 +58,7 @@ const report = v.object({
 });
 
 const response = v.object({
+  supportsDerpPreferences: v.optional(v.boolean()),
   forwarded: v.optional(v.unknown()),
   peerPing: v.optional(v.boolean(), false),
   nodes: v.array(report),
@@ -71,13 +72,15 @@ const response = v.object({
       longitude: v.number(),
       servers: v.number(),
       noMeasure: v.boolean(),
+      canPrefer: v.optional(v.boolean()),
     }),
   ),
 });
 
 export function parseDerpReports(input: unknown) {
-  const { nodes, regions, peerPing, forwarded } = v.parse(response, input);
+  const { nodes, regions, peerPing, forwarded, supportsDerpPreferences } = v.parse(response, input);
   return {
+    ...(supportsDerpPreferences ? { supportsDerpPreferences } : {}),
     forwarded: parseForwarded(forwarded),
     peerPing,
     regions,

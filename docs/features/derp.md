@@ -10,6 +10,34 @@ round-trip times. A server with the optional DERP reports API can supply the
 map and machine reports on its own. Enable the [Headplane Agent](/features/agent)
 for active tests and connection paths.
 
+## Import local DERP maps and choose a device relay
+
+Open **Machines → DERP management** at `/admin/derp` with network and policy write access.
+Use a writable database policy and mount the Headscale config directory in Headplane.
+Set `headscale.derp_map_dir` to the directory seen by Headscale if its mount path differs.
+Back up the policy and configuration before importing.
+
+**Preview import** reads YAML files listed in `derp.paths` next to the mounted config.
+Review region IDs, endpoints and weights. **Import into database** copies missing custom
+regions (900–999) into `derpMap.Regions`, including STUN-only nodes alongside relays.
+Conflicting entries, unsupported fields and changed previews block the write. Existing
+files stay mounted. Removing an override can expose the file entry again. After checking
+client maps, operators can separately retire redundant paths if another startup source remains.
+The embedded region stays in the main config.
+
+Upgrade Headscale DIY before Headplane to enable database weights and device preferences.
+Only servers advertising `supportsDerpPreferences` import file scores into `derpRegionScores`.
+These override file scores by region. Older servers keep file weights. Standard policy
+`derpMap.HomeParams` is ignored by Headscale.
+
+**Choose relay** sets a preferred region for a registered device ID in `derpNodePreferences`.
+**Automatic** removes its override and uses global weights and client latency again.
+The last reported home region can lag the preference until the client measures latency.
+Other regions stay available for failover. Direct paths remain available. Check the received
+weights with `tailscale debug derp-map` and the selected home relay with `tailscale status --json`.
+Before downgrading to a server without this extension, restore file sources and remove both
+custom top-level policy fields, including empty maps.
+
 ## Track deployment and check a relay
 
 Open **Machines → DERP management** with network and policy read access. A standalone DERP server does not register as a machine. A relay installed before tracking was available can be checked without reinstalling. Enter its dedicated DNS name, region ID, public TLS port and public STUN port, then select **Run checks**. Select **Check another** if other relays are already tracked. For supported single-node policy regions, select the hostname to fill the form.

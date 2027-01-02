@@ -124,6 +124,7 @@ export async function startHeadscale(options: {
   records?: Array<{ name: string; type: string; value: string }>;
   // Puts Headscale's policy in `file` mode with this content.
   policyFile?: string;
+  derpFiles?: Record<string, string>;
 }) {
   // Mounted rather than copied so Headplane can edit it like a real deployment.
   const configDir = await mkdtemp(join(tmpdir(), "hp-harness-headscale-"));
@@ -172,6 +173,16 @@ export async function startHeadscale(options: {
     }),
     ...options.config,
   });
+  if (options.derpFiles) {
+    const paths: string[] = [];
+    for (const [name, text] of Object.entries(options.derpFiles)) {
+      if (!/^[a-z0-9-]+\.yaml$/.test(name) || name === "config.yaml")
+        throw new Error("Invalid test map name");
+      await writeFile(join(configDir, name), text, { mode: 0o644, flag: "wx" });
+      paths.push("/etc/headscale/" + name);
+    }
+    Object.assign(config.derp, { paths });
+  }
   if (options.diyImage) {
     // 0.30 rejects deprecated config keys at startup.
     const values: Record<string, unknown> = config;

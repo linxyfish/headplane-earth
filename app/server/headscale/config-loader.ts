@@ -16,6 +16,7 @@ import {
   type OfficialDerpState,
   type OfficialSourceUpdate,
 } from "./derp-file";
+import { previewDerpImport, type ImportInput } from "./derp-import";
 
 interface PatchConfig {
   path: string;
@@ -163,6 +164,7 @@ interface HeadscaleConfig {
   readable: () => boolean;
   writable: () => boolean;
   getEmbeddedDerpRegionId: () => number | undefined;
+  previewDerpImport: (input: ImportInput) => ReturnType<typeof previewDerpImport>;
   derpRevision: (remoteDir?: string) => Promise<string | null>;
   addRegionFile: (input: FileAddition) => Promise<void>;
   getOfficialDerpState: () => Promise<OfficialDerpState>;
@@ -198,6 +200,7 @@ function createHeadscaleConfig(
   return {
     readable: () => readable(state),
     writable: () => writable(state),
+    previewDerpImport: (input) => previewDerpImport(state, input),
     derpRevision: async (remoteDir) => (await fileRevision(state, remoteDir))?.revision ?? null,
     addRegionFile: (input) => addRegionFile(state, input),
     getOfficialDerpState: () => officialDerpState(state),

@@ -410,7 +410,7 @@ export default function Diagnostics({
       </div>
       {data.canCheck && (adding || !data.deployments.length) && (
         <form
-          className="bg-surface border-line mb-3 rounded-lg border p-4"
+          className="bg-surface border-line @container mb-3 rounded-lg border p-4"
           onSubmit={(e) => {
             e.preventDefault();
             if (valid && !busy) run({ hostname, region, port, stunPort, platform });
@@ -444,10 +444,10 @@ export default function Diagnostics({
               ))}
             </div>
           )}
-          <div className="grid grid-cols-3 items-end gap-3 lg:grid-cols-[minmax(9rem,1fr)_9rem_6rem_6rem_6rem_auto]">
+          <div className="grid grid-cols-3 items-end gap-3 @3xl:grid-cols-[minmax(9rem,1fr)_9rem_6rem_6rem_6rem_auto]">
             <Input
               label={t("Public relay hostname", "中继公网域名")}
-              className="col-span-3 min-w-0 lg:col-span-1"
+              className="col-span-3 min-w-0 @3xl:col-span-1"
               placeholder="relay.example.org"
               value={hostname}
               onChange={(s) => setHostname(s.toLowerCase().trim())}
@@ -455,7 +455,7 @@ export default function Diagnostics({
             />
             <Select
               label={t("Platform", "部署平台")}
-              className="col-span-3 min-w-0 lg:col-span-1"
+              className="col-span-3 min-w-0 @3xl:col-span-1"
               items={[
                 { value: "mikrotik", label: "MikroTik" },
                 { value: "linux", label: "Linux Docker" },
@@ -489,7 +489,7 @@ export default function Diagnostics({
             />
             <Button
               type="submit"
-              className="col-span-3 min-h-11 w-full lg:col-span-1"
+              className="col-span-3 min-h-11 w-full @3xl:col-span-1"
               disabled={!valid}
               pending={busy}
               variant="primary"

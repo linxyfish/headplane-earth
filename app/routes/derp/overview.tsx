@@ -23,6 +23,7 @@ import { toastClientAction } from "~/utils/toast";
 import type { Route } from "./+types/overview";
 import Diagnostics from "./diagnostics";
 import { loader, action } from "./management";
+import Preferences from "./preferences";
 
 export { loader, action };
 export const clientAction = toastClientAction;
@@ -405,6 +406,7 @@ export default function Page({ loaderData: data }: Route.ComponentProps) {
         )}
         actions={<RelayDialog key={data.revision} data={data} />}
       />
+      <Preferences data={data} />
       <Diagnostics
         data={data}
         configure={(row) => <RelayDialog key={data.revision} data={data} draft={row} />}

@@ -95,7 +95,28 @@ export function readDerpPolicy(text: string, server: string) {
   const root = parseTree(text, errors, { allowTrailingComma: true });
   if (!root || errors.length)
     throw new DerpPolicyError("An existing valid ACL policy is required.");
-  checkObject(root, ["derpMap"]);
+  checkObject(root, ["derpMap", "derpNodePreferences", "derpRegionScores"]);
+  function numericMap(field: string, preference: boolean) {
+    const node = findNodeAtLocation(root!, [field]);
+    const result: Record<string, number> = {};
+    if (!node) return result;
+    checkObject(node, []);
+    for (const property of node.children ?? []) {
+      const [key, value] = property.children!;
+      if (
+        !/^[1-9]\d*$/.test(key.value) ||
+        value.type !== "number" ||
+        !Number.isFinite(value.value) ||
+        value.value <= 0 ||
+        (preference && (!Number.isInteger(value.value) || value.value > 65535))
+      )
+        throw new DerpPolicyError("Invalid " + field + " in the policy.");
+      result[key.value] = value.value;
+    }
+    return result;
+  }
+  const preferences = numericMap("derpNodePreferences", true);
+  const scores = numericMap("derpRegionScores", false);
   const map = findNodeAtLocation(root, ["derpMap"]);
   if (map) checkObject(map, ["Regions", "OmitDefaultRegions"]);
   const omit = map && findNodeAtLocation(map, ["OmitDefaultRegions"]);
@@ -176,6 +197,8 @@ export function readDerpPolicy(text: string, server: string) {
     active,
     omit: omit?.value === true,
     hasMap: !!map,
+    preferences,
+    scores,
   };
 }
 
@@ -201,6 +224,22 @@ function removeEntry(text: string, entries: Node, key: string) {
   return applyEdits(text, edits);
 }
 
+export function setDerpPreference(
+  policy: ReturnType<typeof readDerpPolicy>,
+  id: string,
+  region: number | null,
+) {
+  const path = ["derpNodePreferences", id];
+  if (region === null) {
+    if (!policy.preferences[id]) return policy.text;
+    const entries = findNodeAtLocation(parseTree(policy.text, [], { allowTrailingComma: true })!, [
+      path[0],
+    ])!;
+    return removeEntry(policy.text, entries, id);
+  }
+  return applyEdits(policy.text, modify(policy.text, path, region, { getInsertionIndex: () => 0 }));
+}
+
 export function changeDerpPolicy(
   policy: ReturnType<typeof readDerpPolicy>,
   change: Change,
@@ -220,6 +259,8 @@ export function changeDerpPolicy(
     throw new DerpPolicyError("Only a single-node policy region can be edited or removed.");
   }
   if (change.intent === "remove") {
+    if (Object.values(policy.preferences).includes(id))
+      throw new DerpPolicyError("Reset device preferences for this region before removing it.");
     if (policy.omit && policy.active === 1)
       throw new DerpPolicyError("Keep at least one region when default regions are omitted.");
     return removeEntry(text, entries!, change.region);

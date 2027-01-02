@@ -15,7 +15,6 @@ import type { ComponentProps } from "react";
 
 import VersionPicker from "@/components/version-picker";
 
-// Matches the settings nav in the app (app/routes/settings/layout.tsx).
 const itemClass =
   "flex min-h-8 w-full items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm leading-5 text-muted transition-colors hover:bg-hover hover:text-fg data-[active=true]:bg-subtle data-[active=true]:font-medium data-[active=true]:text-fg [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-faint";
 
